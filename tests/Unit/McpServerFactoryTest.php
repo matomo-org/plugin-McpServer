@@ -476,7 +476,10 @@ class McpServerFactoryTest extends TestCase
         $response = $this->runInitialize(protocolVersion: '2099-01-01');
 
         self::assertSame(400, $response->getStatusCode());
-        self::assertSame(JsonRpcError::INVALID_PARAMS, McpTestHelper::decodeError($response)->code);
+        self::assertSame(
+            JsonRpcError::UNSUPPORTED_PROTOCOL_VERSION,
+            McpTestHelper::decodeError($response)->code,
+        );
     }
 
     public function testTransportAllowsAnyHostWhenTrustedHostsNotConfigured(): void

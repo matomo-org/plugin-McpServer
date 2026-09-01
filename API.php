@@ -192,9 +192,12 @@ class API extends \Piwik\Plugin\API
      * @param string|null $sessionKey Optional logical session key for grouping related internal calls.
      * @return array{
      *     content: list<array<string, mixed>>,
-     *     structuredContent: array<string, mixed>|null,
+     *     structuredContent: mixed,
      *     isError: bool
-     * } Serialized MCP tool result payload.
+     * } Serialized MCP tool result payload. `structuredContent` is an
+     *   associative array, a `\stdClass` when empty, or `null`; lists and
+     *   scalars become `null`. Only a tool that builds its own MCP result
+     *   returns anything else.
      */
     public function callInternalTool(string $name, array $arguments = [], ?string $sessionKey = null): array
     {

@@ -1,5 +1,11 @@
 ## Changelog
 
+### Unreleased
+
+- Updated `mcp/sdk` to 0.9.
+- Changed the protocol error for a `tools/call` naming a tool this server does not expose from `-32601` (method not found) to `-32602` (invalid params), following the SDK: `tools/call` itself exists, it is the tool name in its parameters that does not. This covers a misspelled tool name as well as the raw API tools while the configured access mode hides them.
+- Changed the response to an unsupported `MCP-Protocol-Version` header from `-32602` to `-32022` (unsupported protocol version), which carries the versions this server accepts in the error's `data` so a client can pick one and retry. The HTTP status stays `400`.
+
 ### 6.0.1
 
 - Added OAuth 2.0 Protected Resource Metadata (RFC 9728) for the MCP endpoint, served at `index.php?module=McpServer&action=protectedResourceMetadata`. While the Matomo `OAuth2` plugin is activated, the endpoint's `401` challenge now advertises it as `WWW-Authenticate: Bearer realm="mcp", resource_metadata="<metadata URL>"`, so MCP clients can discover Matomo's OAuth2 authorization server automatically without web server rewrite rules. Without the `OAuth2` plugin the challenge is unchanged and the metadata URL answers `404`.

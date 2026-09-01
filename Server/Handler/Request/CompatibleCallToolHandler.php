@@ -14,6 +14,7 @@ namespace Piwik\Plugins\McpServer\Server\Handler\Request;
 use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\SchemaValidator;
 use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Exception\ToolNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
@@ -21,7 +22,9 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\RequestContext;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Piwik\Plugins\McpServer\Contracts\McpToolCallException;
 use Piwik\Plugins\McpServer\Support\Normalization\ArgumentIssueException;
@@ -90,7 +93,7 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
     }
 
     /**
-     * @return Response<CallToolResult>|Error
+     * @return Response<CallToolResult|InputRequiredResult>|Error
      */
     public function handle(Request $request, SessionInterface $session): Response|Error
     {
@@ -102,7 +105,13 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
         try {
             $reference = $this->registry->getTool($toolName);
         } catch (ToolNotFoundException $e) {
-            return new Error($request->getId(), Error::METHOD_NOT_FOUND, $e->getMessage());
+            // `2026-07-28` answers -32602 like the SDK: the method exists, the named tool does not.
+            // The handshake revisions keep 6.0's -32601, which clients may branch on.
+            if ((new RequestContext($session, $request))->getProtocolVersion()->isModern()) {
+                return Error::forInvalidParams($e->getMessage(), $request->getId());
+            }
+
+            return Error::forMethodNotFound($e->getMessage(), $request->getId());
         }
 
         $profile = ToolIntakeProfiles::forToolClass($this->toolClasses[$toolName] ?? null);
@@ -123,8 +132,10 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
             $reference->tool->inputSchema,
         );
 
+        // Mirrors the SDK handler: omitted or `{}` arguments decode to `[]`, which
+        // the validator reads as a JSON array against the object input schema.
         $validationErrors = $this->schemaValidator->validateAgainstJsonSchema(
-            $validationArguments,
+            $validationArguments === [] ? new \stdClass() : $validationArguments,
             $reference->tool->inputSchema,
         );
         if (!empty($validationErrors)) {
@@ -153,14 +164,25 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
 
         try {
             $result = $this->referenceHandler->handle($reference, $rawArguments);
+            if ($result instanceof InputRequiredResult) {
+                return new Response($request->getId(), $result);
+            }
+
             if (!$result instanceof CallToolResult) {
-                $structuredContent = $reference->extractStructuredContent($result);
+                $structuredContent = $reference->extractStructuredContent(
+                    $result,
+                    (new RequestContext($session, $request))->getProtocolVersion(),
+                );
                 $result = new CallToolResult($reference->formatResult($result), structuredContent: $structuredContent);
             }
 
             return new Response($request->getId(), $result);
         } catch (McpToolCallException $e) {
             return new Response($request->getId(), CallToolResult::error([new TextContent($e->getMessage())]));
+        } catch (MissingRequiredClientCapabilityException $e) {
+            // Rethrown so the SDK can answer -32021 on 2026-07-28; the catch-all
+            // below would turn it into an internal error.
+            throw $e;
         } catch (\Throwable) {
             return Error::forInternalError('Error while executing tool', $request->getId());
         }

@@ -13,12 +13,17 @@ namespace Piwik\Plugins\McpServer\tests\Unit\Server\Handler\Request;
 
 use Matomo\Dependencies\McpServer\Mcp\Capability\Registry;
 use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandler;
+use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Exception\ToolCallException as SdkToolCallException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\MessageInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\CallToolHandler;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
@@ -199,6 +204,63 @@ class ObservedCallToolHandlerTest extends TestCase
         self::assertTrue($response->result->isError);
     }
 
+    public function testAskForInputIsLoggedAsAnAskNotAFailure(): void
+    {
+        $registry = new Registry();
+        $logger = $this->createMock(LoggerInterface::class);
+        $session = $this->createSession('3b1f6a52-56d2-4d0e-9b8f-0c51f1f2a7d4');
+        $request = (new CallToolRequest('demo_tool', []))->withId('r-ask');
+
+        $registry->registerTool(
+            $this->createTool('demo_tool', ['type' => 'object', 'properties' => [], 'required' => []]),
+            static fn (): InputRequiredResult => new InputRequiredResult(['roots' => new ListRootsRequest()]),
+        );
+
+        $logger->expects(self::once())
+            ->method('debug')
+            ->with(
+                'MCP Tool Call requested client input: {tool_name} [{formatted_arguments}] [session={session_id}]',
+                self::callback(static fn (mixed $context): bool => is_array($context)
+                    && ($context['tool_name'] ?? null) === 'demo_tool'
+                    && ($context['session_id'] ?? null) === '3b1f6a52-56d2-4d0e-9b8f-0c51f1f2a7d4'),
+            );
+
+        $response = $this->createObservedHandler($registry, $logger, false)->handle($request, $session);
+
+        self::assertInstanceOf(Response::class, $response);
+        self::assertInstanceOf(InputRequiredResult::class, $response->result);
+    }
+
+    public function testMissingClientCapabilityIsLoggedAsAFailureAndRethrown(): void
+    {
+        $registry = new Registry();
+        $logger = $this->createMock(LoggerInterface::class);
+        $session = $this->createSession('8c0d4e2a-91b7-4f3c-a6d5-2e7f9b1c4d60');
+        $request = (new CallToolRequest('demo_tool', []))->withId('r-capability');
+        $exception = new MissingRequiredClientCapabilityException(new ClientCapabilities(elicitation: true));
+
+        $registry->registerTool(
+            $this->createTool('demo_tool', ['type' => 'object', 'properties' => [], 'required' => []]),
+            static function () use ($exception): void {
+                throw $exception;
+            },
+        );
+
+        $logger->expects(self::once())
+            ->method('debug')
+            ->with(
+                'MCP Tool Call failed: {error_message} [{formatted_arguments}] [session={session_id}]',
+                self::callback(static fn (mixed $context): bool => is_array($context)
+                    && ($context['error_message'] ?? null) === $exception->getMessage()
+                    && ($context['session_id'] ?? null) === '8c0d4e2a-91b7-4f3c-a6d5-2e7f9b1c4d60'),
+            );
+
+        $handler = $this->createObservedHandler($registry, $logger, false);
+
+        $this->expectExceptionObject($exception);
+        $handler->handle($request, $session);
+    }
+
     public function testUnexpectedThrowableReturnsInternalErrorAndLogsFailure(): void
     {
         $registry = new Registry();
@@ -265,7 +327,10 @@ class ObservedCallToolHandlerTest extends TestCase
 
     public function testWrapperMatchesSdkPayloadForFailurePaths(): void
     {
+        // On the handshake revisions an unknown tool keeps 6.0's -32601 where the SDK answers
+        // -32602; the modern revision is where the two must agree.
         $session = $this->createSession('5f265ef3-bf92-499f-a7a7-f8ca170de6a2');
+        $session->set('protocol_version', ProtocolVersion::V2026_07_28->value);
 
         $cases = [
             [

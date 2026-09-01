@@ -11,12 +11,14 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\Server\Handler\Request;
 
+use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Piwik\Log\LoggerInterface;
@@ -63,8 +65,25 @@ final class ObservedCallToolHandler implements RequestHandlerInterface
             McpToolCallOrigin::LOG_CONTEXT_KEY => $this->resolveCallOrigin($session),
         ];
 
-        $result = $this->delegate->handle($request, $session);
-        if ($result instanceof Response && $result->result instanceof CallToolResult && !$result->result->isError) {
+        try {
+            $result = $this->delegate->handle($request, $session);
+        } catch (MissingRequiredClientCapabilityException $e) {
+            // Rethrown for the SDK to answer: -32021 on 2026-07-28, -32603 on the handshake
+            // revisions. Logged here, since no response passes back through this decorator.
+            $this->logFailure($e->getMessage(), $rawArguments, $loggingMode, $baseContext);
+            throw $e;
+        }
+
+        if ($result instanceof Response && $result->result instanceof InputRequiredResult) {
+            // Not a failure: the client retries with the input. The call's outcome
+            // (possibly -32021) is reported by McpServer.serverEvent, not here. On 2026-07-28
+            // an ask through ClientGateway::elicit() never returns here, so it is not logged.
+            $this->logInputRequired($toolName, $rawArguments, $loggingMode, $baseContext);
+        } elseif (
+            $result instanceof Response
+            && $result->result instanceof CallToolResult
+            && !$result->result->isError
+        ) {
             $responseSize = $this->estimateResponseBytes($result);
             $successContext = $baseContext;
             $successContext['mcp_response_bytes'] = $responseSize;
@@ -126,6 +145,23 @@ final class ObservedCallToolHandler implements RequestHandlerInterface
         $loggingContext['session_id'] = $this->resolveContextSessionId($context);
 
         $this->logAtConfiguredLevel($message, $loggingContext);
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     * @param array<string, mixed> $context
+     */
+    private function logInputRequired(string $toolName, array $arguments, string $mode, array $context): void
+    {
+        $loggingContext = $context;
+        $loggingContext['tool_name'] = $toolName;
+        $loggingContext['formatted_arguments'] = $this->parameterFormatter->format($arguments, $mode === 'full');
+        $loggingContext['session_id'] = $this->resolveContextSessionId($context);
+
+        $this->logAtConfiguredLevel(
+            'MCP Tool Call requested client input: {tool_name} [{formatted_arguments}] [session={session_id}]',
+            $loggingContext,
+        );
     }
 
     /**

@@ -12,7 +12,12 @@ declare(strict_types=1);
 namespace Piwik\Plugins\McpServer\tests\Integration;
 
 use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
+use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Piwik\Access;
 use Piwik\API\Proxy;
@@ -219,6 +224,63 @@ class InternalToolApiTest extends IntegrationTestCase
         self::assertSame(JsonRpcError::INTERNAL_ERROR, $event->errorCode);
         self::assertSame('internal', $event->transport);
         self::assertSame('Matomo', $event->clientName);
+    }
+
+    public function testCallInternalToolReturnsIsErrorWhenToolRequiresAClientCapability(): void
+    {
+        // The handler chain lets this exception through for the HTTP transport
+        // to answer -32021. An in-process caller cannot declare the capability,
+        // so it gets the documented isError payload instead of the exception.
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->method('handle')->willThrowException(
+            new MissingRequiredClientCapabilityException(new ClientCapabilities(elicitation: true)),
+        );
+        $access = new InternalAccess($this->createMock(RegistryInterface::class), $handler);
+
+        $result = (new InternalToolCaller($this->createMock(LoggerInterface::class)))
+            ->call($access, 'matomo_eliciting_tool', []);
+
+        self::assertTrue($result['isError']);
+        self::assertNull($result['structuredContent']);
+        self::assertSame(
+            [[
+                'type' => 'text',
+                'text' => 'The tool requires a client capability that in-process callers cannot provide.',
+            ]],
+            $result['content'],
+        );
+
+        $event = $this->singleCapturedToolCallEvent();
+        self::assertSame('matomo_eliciting_tool', $event->toolName);
+        self::assertTrue($event->isError);
+        self::assertSame(JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY, $event->errorCode);
+    }
+
+    public function testCallInternalToolReturnsIsErrorWhenToolAsksForInput(): void
+    {
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn(
+            new Response('internal-ask', new InputRequiredResult(['roots' => new ListRootsRequest()])),
+        );
+        $access = new InternalAccess($this->createMock(RegistryInterface::class), $handler);
+
+        $result = (new InternalToolCaller($this->createMock(LoggerInterface::class)))
+            ->call($access, 'matomo_asking_tool', []);
+
+        self::assertTrue($result['isError']);
+        self::assertNull($result['structuredContent']);
+        self::assertSame(
+            [[
+                'type' => 'text',
+                'text' => 'The tool asked for client input that in-process callers cannot provide.',
+            ]],
+            $result['content'],
+        );
+
+        $event = $this->singleCapturedToolCallEvent();
+        self::assertSame('matomo_asking_tool', $event->toolName);
+        self::assertTrue($event->isError);
+        self::assertSame(JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY, $event->errorCode);
     }
 
     public function testGetInternalToolCatalogIsReachableViaProcessRequest(): void
