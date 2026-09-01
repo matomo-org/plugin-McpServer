@@ -85,5 +85,10 @@ return [
         'PIWIK_TEST_MODE',
         '/^self::/', // work around php-scoper bug
     ],
-    'exclude-functions' => ['Piwik_ShouldPrintBackTraceWithMessage'],
+    'exclude-functions' => [
+        'Piwik_ShouldPrintBackTraceWithMessage',
+        // symfony/deprecation-contracts' global function: left unprefixed so scoped calls resolve to core's
+        // copy, since the plugin loads vendor/autoload.php, not the alias php-scoper writes to scoper-autoload.php.
+        'trigger_deprecation',
+    ],
 ];
