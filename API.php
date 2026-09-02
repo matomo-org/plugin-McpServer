@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Piwik\Plugins\McpServer;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
+use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException as McpInvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
@@ -126,7 +127,22 @@ class API extends \Piwik\Plugin\API
             $transport = McpServerFactory::createTransport($request);
             $sessionId = $this->sessionEndEventPublisher->captureExistingSessionOnDelete($request);
 
-            $response = $server->run($transport);
+            try {
+                $response = $server->run($transport);
+            } catch (McpInvalidArgumentException) {
+                // Malformed client input the SDK parses outside its handlers (e.g. modern-era
+                // `_meta.clientInfo`); re-check when bumping `mcp/sdk` that nothing else throws this.
+                // The message can quote that input, so it stays out of the log.
+                $this->logger->debug('MCP request rejected as invalid params: malformed request metadata.');
+
+                return $errorFactory->create(
+                    400,
+                    JsonRpcError::INVALID_PARAMS,
+                    McpEndpointSpec::INVALID_PARAMS_ERROR,
+                    $requestId,
+                );
+            }
+
             $this->sessionEndEventPublisher->publishIfSessionEnded($sessionId, $response);
 
             return $response;

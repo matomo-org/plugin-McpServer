@@ -20,7 +20,6 @@ use Matomo\Dependencies\McpServer\Mcp\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Builder;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionStoreInterface;
-use Matomo\Dependencies\McpServer\Mcp\Server\Transport\Http\Middleware\ProtocolVersionMiddleware;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
 use Piwik\Config;
@@ -309,9 +308,13 @@ final class McpServerFactory
      * 403s every real deployment. We replace its raw-`Host` DNS-rebinding check
      * with {@see MatomoHostValidationMiddleware} — which validates the
      * proxy-aware host, and a supplied `Origin`, against the deployment's own
-     * trusted hostnames — and keep the protocol-version middleware. Passing an
-     * explicit list is what disables the SDK defaults; see
-     * {@see StreamableHttpTransport::defaultMiddleware()}.
+     * trusted hostnames. Passing an explicit list is what disables the SDK
+     * defaults; see {@see StreamableHttpTransport::defaultMiddleware()}.
+     *
+     * Middleware here runs before the protocol era is known, so it must hold for
+     * both eras. `ProtocolVersionMiddleware` only knows the handshake versions
+     * and would reject every `2026-07-28` request; the transport already applies
+     * it to handshake traffic ({@see StreamableHttpTransport::handshakeMiddleware()}).
      *
      * We deliberately drop the SDK's `CorsMiddleware`: browser/CORS access to
      * MCP is unsupported (see {@see MatomoHostValidationMiddleware}), and Matomo
@@ -341,7 +344,6 @@ final class McpServerFactory
     {
         $middleware = [
             new MatomoHostValidationMiddleware(self::resolveAllowedOriginHosts()),
-            new ProtocolVersionMiddleware(),
         ];
 
         return new StreamableHttpTransport($request, middleware: $middleware);

@@ -25,4 +25,5 @@ final class McpEndpointSpec
     public const TOO_HIGH_PRIVILEGE_ERROR =
         'Authenticated MCP access has too high privilege level. Maximum of %s access level is allowed.';
     public const INTERNAL_ERROR = 'Internal endpoint error.';
+    public const INVALID_PARAMS_ERROR = 'Invalid MCP request parameters.';
 }
