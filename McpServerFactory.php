@@ -40,6 +40,13 @@ use Psr\Log\NullLogger;
 
 final class McpServerFactory
 {
+    /**
+     * Closes the SDK-served `subscriptions/listen` stream after at most one keep-alive tick: nothing
+     * is subscribable, and an open stream holds a PHP-FPM worker. Must stay above 0, which the SDK
+     * reads as "never close".
+     */
+    private const SUBSCRIPTION_LIFETIME_SECONDS = 0.001;
+
     private const DEFAULT_TOOL_CALL_LOG_LEVEL = 'DEBUG';
     /** @var array<int, string> */
     private const VALID_TOOL_CALL_LOG_LEVELS = ['ERROR', 'WARN', 'WARNING', 'INFO', 'DEBUG', 'VERBOSE'];
@@ -126,6 +133,7 @@ final class McpServerFactory
             ->setRegistry($registry)
             ->setSession($this->sessionStore)
             ->setContainer($this->container)
+            ->setSubscriptionLifetime(self::SUBSCRIPTION_LIFETIME_SECONDS)
             ->setCapabilities(new ServerCapabilities(
                 tools: true,
                 // Use null to avoid advertising listChanged capabilities we don't implement.

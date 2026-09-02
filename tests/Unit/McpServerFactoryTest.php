@@ -500,6 +500,32 @@ class McpServerFactoryTest extends TestCase
         self::assertStringNotContainsString('"error"', $this->body($response));
     }
 
+    /**
+     * `subscriptions/listen` is answered inside the SDK, ahead of any handler,
+     * so the server cannot decline it. With nothing subscribable to deliver, it
+     * must not hold the worker open for the SDK's default lifetime.
+     */
+    public function testSubscriptionsListenClosesAfterAtMostOneKeepAlive(): void
+    {
+        $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
+        $this->setRequestHost('analytics.example.com');
+
+        $response = $this->runModern('subscriptions/listen', ['Accept' => 'text/event-stream']);
+        $frames = array_values(array_filter(explode("\n\n", $this->drainStream($response))));
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('text/event-stream', $response->getHeaderLine('Content-Type'));
+        // The SDK checks the deadline before each quarter-second keep-alive tick. A worker
+        // paused past the 1 ms deadline before the first check sends none, so allow zero or one.
+        self::assertStringContainsString('notifications/subscriptions/acknowledged', $frames[0]);
+        self::assertStringContainsString('"resultType":"complete"', $frames[count($frames) - 1]);
+        $between = array_slice($frames, 1, -1);
+        self::assertLessThanOrEqual(1, count($between));
+        foreach ($between as $frame) {
+            self::assertSame(': keep-alive', $frame);
+        }
+    }
+
     public function testTransportRejectsUnsupportedProtocolVersion(): void
     {
         $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
@@ -801,6 +827,14 @@ class McpServerFactoryTest extends TestCase
 
     private function runModernListTools(): ResponseInterface
     {
+        return $this->runModern('tools/list');
+    }
+
+    /**
+     * @param array<string, string> $extraHeaders
+     */
+    private function runModern(string $method, array $extraHeaders = []): ResponseInterface
+    {
         $factory = new McpServerFactory(
             $this->createMock(LoggerInterface::class),
             new InMemorySessionStore(),
@@ -813,13 +847,37 @@ class McpServerFactoryTest extends TestCase
         $psr = new Psr17Factory();
         $request = $psr->createServerRequest('POST', 'https://mcp.test/mcp')
             ->withHeader('Content-Type', 'application/json')
-            ->withBody($psr->createStream(McpTestHelper::makeModernRequest('tools/list', [], 'modern-1')));
+            ->withBody($psr->createStream(McpTestHelper::makeModernRequest($method, [], 'modern-1')));
 
-        foreach (McpTestHelper::modernHeaders('tools/list') as $name => $value) {
+        foreach (McpTestHelper::modernHeaders($method) + $extraHeaders as $name => $value) {
             $request = $request->withHeader($name, $value);
         }
 
         return $server->run(McpServerFactory::createTransport($request));
+    }
+
+    /**
+     * Read a streamed response body. The SSE stream writes its frames straight
+     * to the output buffer and returns an empty string, so capture that instead.
+     */
+    private function drainStream(ResponseInterface $response): string
+    {
+        // A callback buffer keeps what the SDK flushes after each frame, which a
+        // plain ob_get_clean() would no longer see.
+        $streamed = '';
+        ob_start(static function (string $chunk) use (&$streamed): string {
+            $streamed .= $chunk;
+
+            return '';
+        });
+
+        try {
+            $response->getBody()->getContents();
+        } finally {
+            ob_end_clean();
+        }
+
+        return $streamed;
     }
 
     private function runInitialize(?string $origin = null, ?string $protocolVersion = null): ResponseInterface
