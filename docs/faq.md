@@ -44,7 +44,7 @@ log_tool_call_parameters_full = 0
 ```
 
 - `session_ttl`: Session TTL in seconds. Default is `3600` if missing or invalid.
-- `log_tool_calls`: Enables tool-call logging when set to `1`. Default is disabled when missing or set to `0`. On MCP revision `2026-07-28`, a round in which a tool asks the client for input by calling the MCP SDK's `ClientGateway::elicit()` writes no log line; the round in which the tool returns is logged as usual.
+- `log_tool_calls`: Enables tool-call logging when set to `1`. Default is disabled when missing or set to `0`.
 - `log_tool_call_level`: Tool-call logging level when `log_tool_calls = 1`. Accepted values: `ERROR`, `WARN`/`WARNING`, `INFO`, `DEBUG`, `VERBOSE` (case-insensitive). Missing or invalid values default to `DEBUG`. `VERBOSE` is logged via debug-level logger calls.
 - `log_tool_call_parameters_full`: Logs full tool-call parameter values when set to `1`. Default is redacted parameter logging when set to `0` (may expose sensitive input data when enabled).
 
@@ -96,10 +96,6 @@ The plugin is focused on read-oriented analytics workflows. The exact tool surfa
 Some tools accept equivalent ways of writing the same argument and rewrite them to the canonical form silently. A rewritten request is still validated against the tool's published input schema, and access checks and domain validation run afterwards, so this cannot widen what a caller may read or change.
 
 Argument problems are reported on two channels. Failures against the tool's published input schema keep the JSON-RPC `-32602` (invalid params) error; this includes combining `reportUniqueId` with `apiModule` or `apiAction`, and a parameter object supplied as a string that is not visibly an object (a bare word or a quoted scalar keeps its schema type error). Problems found while normalizing arguments return a normal tool result with `isError: true`: contradictory raw-API selectors, conflicting aliases or parameter locations, a method name outside the `Module.action` form, a selector value longer than 256 bytes, and a parameter object string that opens as an object but does not decode as a bounded JSON object. These name the JSON pointers involved without repeating the values at them, so a segment expression or a token pasted into a parameter object is not echoed back.
-
-A `tools/call` naming a tool this server does not expose, whether the name is misspelled or the raw API tools are hidden by the configured access mode, is answered with `-32601` (method not found) on the session-based revisions and with `-32602` on revision `2026-07-28`. Two protocol errors are not argument problems: `-32022` (unsupported protocol version) answers an `MCP-Protocol-Version` header this server does not accept and lists in its `data` the versions accepted for that request's protocol era, the session-based revisions or `2026-07-28`, and `-32021` (missing required client capability) answers a tool call that needs a capability, such as elicitation, the client did not declare: in its request on revision `2026-07-28`, where it can retry declaring it, or at `initialize` on the earlier revisions.
-
-A request on revision `2026-07-28` can also be refused before any tool runs, with HTTP status `400`. `-32602` answers a `params._meta` that lacks its protocol version or client capabilities, or that declares a `clientInfo` object without a string name or version; the latter answers with a fixed message that does not repeat the input. `-32020` (header mismatch) answers standard MCP request headers that are missing or disagree with the request body, such as an `MCP-Protocol-Version` header that differs from `_meta`, or an `Mcp-Name` header naming a different tool than the call.
 
 A `segment` Matomo cannot parse, or one naming a field this Matomo does not provide, is not an argument problem in the sense above — it is reported as a tool result error naming the segment as the problem, without repeating the expression.
 

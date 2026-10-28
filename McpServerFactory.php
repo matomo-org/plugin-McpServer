@@ -169,6 +169,7 @@ final class McpServerFactory
             $registry,
             new ReferenceHandler($this->container),
             toolClasses: $toolClasses,
+            logger: $this->logger,
         );
 
         $activeCallToolHandler = $callToolHandler;

@@ -75,9 +75,8 @@ final class ObservedCallToolHandler implements RequestHandlerInterface
         }
 
         if ($result instanceof Response && $result->result instanceof InputRequiredResult) {
-            // Not a failure: the client retries with the input. The call's outcome
-            // (possibly -32021) is reported by McpServer.serverEvent, not here. On 2026-07-28
-            // an ask through ClientGateway::elicit() never returns here, so it is not logged.
+            // Not a failure: the client retries with the input. An ask through
+            // ClientGateway::elicit() on 2026-07-28 abandons this handler and is never logged here.
             $this->logInputRequired($toolName, $rawArguments, $loggingMode, $baseContext);
         } elseif (
             $result instanceof Response
