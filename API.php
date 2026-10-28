@@ -211,10 +211,9 @@ class API extends \Piwik\Plugin\API
      *     content: list<array<string, mixed>>,
      *     structuredContent: mixed,
      *     isError: bool
-     * } Serialized MCP tool result payload. `structuredContent` is an
-     *   associative array, a `\stdClass` when empty, or `null`; lists and
-     *   scalars become `null`. Only a tool that builds its own MCP result
-     *   returns anything else.
+     * } Serialized MCP tool result payload. `structuredContent` is the tool's
+     *   result as the MCP SDK decodes it, with empty JSON objects as `\stdClass`;
+     *   `null` for a scalar result unless the tool declares an output schema.
      */
     public function callInternalTool(string $name, array $arguments = [], ?string $sessionKey = null): array
     {

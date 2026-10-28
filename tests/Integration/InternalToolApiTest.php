@@ -19,6 +19,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Piwik\Access;
 use Piwik\API\Proxy;
 use Piwik\API\Request as ApiRequest;
@@ -29,15 +30,21 @@ use Piwik\Piwik;
 use Piwik\Plugins\McpServer\API;
 use Piwik\Plugins\McpServer\Contracts\Events\McpServerEvent;
 use Piwik\Plugins\McpServer\Contracts\Events\McpToolCallEvent;
+use Piwik\Plugins\McpServer\Contracts\McpTool;
+use Piwik\Plugins\McpServer\Contracts\McpToolAnnotations;
+use Piwik\Plugins\McpServer\McpServerFactory;
 use Piwik\Plugins\McpServer\McpTools\SiteList;
 use Piwik\Plugins\McpServer\Server\InternalAccess;
 use Piwik\Plugins\McpServer\Support\Access\McpAccessLevel;
 use Piwik\Plugins\McpServer\Support\Access\McpUnavailableException;
 use Piwik\Plugins\McpServer\Support\Api\InternalToolCaller;
+use Piwik\Plugins\McpServer\Support\Logging\ToolCallParameterFormatter;
 use Piwik\Plugins\McpServer\SystemSettings;
+use Piwik\Plugins\McpServer\tests\Framework\FixedMcpToolsProvider;
 use Piwik\Tests\Framework\Fixture;
 use Piwik\Tests\Framework\TestCase\IntegrationTestCase;
 use Piwik\Version;
+use Psr\Container\ContainerInterface;
 
 /**
  * @group McpServer
@@ -124,7 +131,7 @@ class InternalToolApiTest extends IntegrationTestCase
         $event = $this->singleCapturedToolCallEvent();
         self::assertSame('matomo_nonexistent_tool', $event->toolName);
         self::assertTrue($event->isError);
-        self::assertSame(JsonRpcError::METHOD_NOT_FOUND, $event->errorCode);
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $event->errorCode);
         self::assertSame('internal', $event->transport);
         self::assertSame('Matomo', $event->clientName);
         self::assertSame(Version::VERSION, $event->clientVersion);
@@ -283,6 +290,48 @@ class InternalToolApiTest extends IntegrationTestCase
         self::assertSame(JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY, $event->errorCode);
     }
 
+    /**
+     * In-process calls are served under `2026-07-28`, which allows any JSON value as
+     * `structuredContent`, so a list survives as it did before `mcp/sdk` 0.9.
+     */
+    public function testCallInternalToolKeepsAListResultAsStructuredContent(): void
+    {
+        $tool = $this->resultTool('matomo_list_tool', static fn (): array => ['first', 'second']);
+
+        $result = $this->callContributedTool($tool);
+
+        self::assertFalse($result['isError']);
+        self::assertSame(['first', 'second'], $result['structuredContent']);
+    }
+
+    public function testCallInternalToolReturnsAScalarResultOnlyForAToolWithAnOutputSchema(): void
+    {
+        $withSchema = $this->resultTool(
+            'matomo_scalar_schema_tool',
+            static fn (): int => 42,
+            ['type' => 'integer'],
+        );
+        $withoutSchema = $this->resultTool('matomo_scalar_tool', static fn (): int => 42);
+
+        self::assertSame(42, $this->callContributedTool($withSchema)['structuredContent']);
+        self::assertNull($this->callContributedTool($withoutSchema)['structuredContent']);
+    }
+
+    public function testCallInternalToolKeepsNestedEmptyObjectsOfAnObjectResultAsStdClass(): void
+    {
+        $tool = $this->resultTool(
+            'matomo_object_tool',
+            static fn (): object => (object) ['name' => 'demo', 'filters' => new \stdClass()],
+        );
+
+        $result = $this->callContributedTool($tool);
+
+        self::assertFalse($result['isError']);
+        self::assertIsArray($result['structuredContent']);
+        self::assertSame('demo', $result['structuredContent']['name']);
+        self::assertEquals(new \stdClass(), $result['structuredContent']['filters']);
+    }
+
     public function testGetInternalToolCatalogIsReachableViaProcessRequest(): void
     {
         // Simulates a controller (or other non-API entry) dispatching the
@@ -427,6 +476,63 @@ class InternalToolApiTest extends IntegrationTestCase
 
         self::assertFalse($result['isError']);
         self::assertNotEmpty($result['content']);
+    }
+
+    /**
+     * Calls the tool through the real factory's handler chain, as a plugin-contributed tool runs.
+     *
+     * @return array{content: list<array<string, mixed>>, structuredContent: mixed, isError: bool}
+     */
+    private function callContributedTool(McpTool $tool): array
+    {
+        $factory = new McpServerFactory(
+            $this->createMock(LoggerInterface::class),
+            new InMemorySessionStore(),
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([$tool]),
+        );
+
+        return (new InternalToolCaller($this->createMock(LoggerInterface::class)))
+            ->call($factory->createInternalAccess(), $tool->getName(), []);
+    }
+
+    /**
+     * @param array<string, mixed>|null $outputSchema
+     */
+    private function resultTool(string $name, \Closure $result, ?array $outputSchema = null): McpTool
+    {
+        return new class ($name, $result, $outputSchema) extends McpTool {
+            /**
+             * @param array<string, mixed>|null $declaredOutputSchema
+             */
+            public function __construct(
+                private string $toolName,
+                private \Closure $result,
+                private ?array $declaredOutputSchema,
+            ) {
+                parent::__construct();
+            }
+
+            protected function init(): void
+            {
+                $this->name = $this->toolName;
+                $this->description = 'Test-only tool returning a fixed result.';
+                $this->annotations = new McpToolAnnotations(
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                    idempotentHint: true,
+                    openWorldHint: false,
+                );
+                $this->inputSchema = ['type' => 'object', 'additionalProperties' => false];
+                $this->outputSchema = $this->declaredOutputSchema;
+            }
+
+            public function execute(): mixed
+            {
+                return ($this->result)();
+            }
+        };
     }
 
     private function api(): API

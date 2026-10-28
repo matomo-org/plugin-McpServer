@@ -13,6 +13,7 @@ namespace Piwik\Plugins\McpServer\Support\Api;
 
 use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\Content;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
@@ -244,6 +245,10 @@ final class InternalToolCaller
     {
         $session = new Session(new InMemorySessionStore());
         $session->set(McpToolCallOrigin::SESSION_KEY, McpToolCallOrigin::ORIGIN_INTERNAL);
+        // In-process callers have no wire format to negotiate, so they get the revision that
+        // allows any JSON value as `structuredContent`; without it the SDK falls back to the
+        // newest handshake revision and drops a scalar result. Re-check when bumping `mcp/sdk`.
+        $session->set('protocol_version', ProtocolVersion::V2026_07_28->value);
 
         return $session;
     }
