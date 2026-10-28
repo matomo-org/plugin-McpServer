@@ -14,6 +14,7 @@ namespace Piwik\Plugins\McpServer\tests\Unit;
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
@@ -25,6 +26,7 @@ use Piwik\Plugins\McpServer\McpServerFactory;
 use Piwik\Plugins\McpServer\Support\Logging\ToolCallParameterFormatter;
 use Piwik\Plugins\McpServer\tests\Framework\FixedMcpToolsProvider;
 use Piwik\Plugins\McpServer\tests\Framework\McpTestHelper;
+use Piwik\Plugins\McpServer\tests\Framework\StubMcpTool;
 use Psr\Container\ContainerInterface;
 
 /**
@@ -107,6 +109,109 @@ class McpServerFactoryTest extends TestCase
         self::assertNull($capabilities->promptsListChanged);
         self::assertFalse($capabilities->logging);
         self::assertFalse($capabilities->completions);
+    }
+
+    /**
+     * The SDK rejects some schemas when the registry loads, which would fail every tool. A
+     * contributed tool whose schema it rejects is left out and logged, and the other tools are
+     * served.
+     *
+     * @dataProvider provideInputSchemasTheSdkRejects
+     *
+     * @param array<string, mixed> $inputSchema
+     */
+    public function testToolWithASchemaTheSdkRejectsIsLeftOutAndLogged(array $inputSchema): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())
+            ->method('error')
+            ->with(
+                self::stringContains('was not registered'),
+                self::callback(static fn (array $context): bool => $context['tool_name'] === 'broken_tool'
+                    && $context['tool_class'] === StubMcpTool::class),
+            );
+
+        $factory = new McpServerFactory(
+            $logger,
+            new InMemorySessionStore(),
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([
+                new StubMcpTool('broken_tool', $inputSchema),
+                new StubMcpTool('working_tool'),
+            ]),
+        );
+
+        $toolNames = array_map(
+            static fn (Tool $tool): string => $tool->name,
+            array_values($factory->createInternalAccess()->registry->getTools()->references),
+        );
+
+        self::assertSame(['working_tool'], $toolNames);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function provideInputSchemasTheSdkRejects(): iterable
+    {
+        yield 'not an object schema' => [['type' => 'array']];
+        // 6.0 listed these but rejected every call; served without the member, calls would skip
+        // the constraints the tool declares.
+        yield 'scalar properties' => [['type' => 'object', 'properties' => 'value', 'additionalProperties' => false]];
+        yield 'scalar required' => [
+            ['type' => 'object', 'properties' => ['value' => ['type' => 'string']], 'required' => 'value'],
+        ];
+        // 6.0 honoured no `x-mcp-header`; the SDK now refuses a tool carrying an invalid one.
+        yield 'invalid x-mcp-header' => [
+            [
+                'type' => 'object',
+                'properties' => [
+                    'region' => ['type' => 'string', 'x-mcp-header' => 'Region'],
+                    'limit' => ['type' => 'number', 'x-mcp-header' => 'Limit'],
+                ],
+            ],
+        ];
+    }
+
+    public function testToolWithEmptyPropertiesIsServedWithAnObject(): void
+    {
+        $factory = new McpServerFactory(
+            $this->createMock(LoggerInterface::class),
+            new InMemorySessionStore(),
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([new StubMcpTool('empty_tool', ['type' => 'object', 'properties' => []])]),
+        );
+
+        $tools = array_values($factory->createInternalAccess()->registry->getTools()->references);
+
+        self::assertCount(1, $tools);
+        self::assertSame('{"type":"object","properties":{}}', json_encode($tools[0]->inputSchema));
+    }
+
+    public function testToolWithValidMcpHeaderAnnotationsIsServedUnchanged(): void
+    {
+        $inputSchema = [
+            'type' => 'object',
+            'properties' => ['region' => ['type' => 'string', 'x-mcp-header' => 'Region']],
+        ];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::never())->method('warning');
+        $logger->expects(self::never())->method('error');
+
+        $factory = new McpServerFactory(
+            $logger,
+            new InMemorySessionStore(),
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([new StubMcpTool('contributed_tool', $inputSchema)]),
+        );
+
+        $tools = array_values($factory->createInternalAccess()->registry->getTools()->references);
+
+        self::assertCount(1, $tools);
+        self::assertSame(json_encode($inputSchema), json_encode($tools[0]->inputSchema));
     }
 
     public function testToolCallLoggingEnabledInjectsObservedHandler(): void

@@ -15,6 +15,7 @@ use Matomo\Dependencies\McpServer\Mcp\Capability\Registry;
 use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandler;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Icon;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ServerCapabilities;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ToolAnnotations;
 use Matomo\Dependencies\McpServer\Mcp\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Builder;
@@ -156,6 +157,10 @@ final class McpServerFactory
                 continue;
             }
 
+            if (!$this->isRegistrable($tool)) {
+                continue;
+            }
+
             $this->registerTool($builder, $tool);
             $toolClasses[$tool->getName()] = $tool::class;
         }
@@ -190,6 +195,35 @@ final class McpServerFactory
             'registry' => $registry,
             'callToolHandler' => $activeCallToolHandler,
         ];
+    }
+
+    /**
+     * The SDK validates schemas only when the registry loads, where one it rejects fails every tool,
+     * so such a tool is logged and skipped. Its schema is not rewritten to pass: calls would then
+     * run without the constraints it declares.
+     */
+    private function isRegistrable(McpTool $tool): bool
+    {
+        try {
+            new Tool(
+                $tool->getName(),
+                $tool->getTitle(),
+                $tool->getInputSchema(),
+                $tool->getDescription(),
+                null,
+                outputSchema: $tool->getOutputSchema(),
+            );
+        } catch (\InvalidArgumentException $e) {
+            $this->logger->error('MCP tool {tool_name} ({tool_class}) was not registered: {message}', [
+                'tool_name' => $tool->getName(),
+                'tool_class' => $tool::class,
+                'message' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+
+        return true;
     }
 
     private function registerTool(Builder $builder, McpTool $tool): void

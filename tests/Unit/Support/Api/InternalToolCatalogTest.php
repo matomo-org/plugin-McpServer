@@ -159,6 +159,23 @@ class InternalToolCatalogTest extends TestCase
         self::assertStringContainsString('"properties":{}', $encoded);
     }
 
+    public function testBuildReportsAnEmptyOutputSchemaAsAnEmptyObject(): void
+    {
+        $tool = new Tool(
+            name: 'matomo_unconstrained_output_tool',
+            title: null,
+            inputSchema: ['type' => 'object', 'properties' => []],
+            description: 'declares an output schema that constrains nothing',
+            annotations: null,
+            outputSchema: [],
+        );
+
+        $entries = (new InternalToolCatalog())->build($this->createAccess([$tool]));
+
+        self::assertCount(1, $entries);
+        self::assertSame('{}', json_encode($entries[0]['outputSchema']));
+    }
+
     public function testBuildPreservesStdClassPlaceholdersInSchemas(): void
     {
         // A tool that uses `new \stdClass()` in its schemas to force JSON `{}`

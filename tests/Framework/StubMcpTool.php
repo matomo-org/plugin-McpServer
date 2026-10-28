@@ -22,7 +22,10 @@ use Piwik\Plugins\McpServer\Contracts\McpToolAnnotations;
  */
 final class StubMcpTool extends McpTool
 {
-    public function __construct(private string $toolName)
+    /**
+     * @param array<string, mixed>|null $schema Input schema replacing the default one.
+     */
+    public function __construct(private string $toolName, private ?array $schema = null)
     {
         parent::__construct();
     }
@@ -47,6 +50,9 @@ final class StubMcpTool extends McpTool
             ],
             'additionalProperties' => false,
         ];
+        if ($this->schema !== null) {
+            $this->inputSchema = $this->schema;
+        }
     }
 
     /**

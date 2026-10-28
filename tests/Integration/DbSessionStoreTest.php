@@ -132,6 +132,32 @@ class DbSessionStoreTest extends IntegrationTestCase
         $this->assertRowMissing($id);
     }
 
+    public function testExistsReportsAnExpiredSessionAsGoneAndLeavesItToGc(): void
+    {
+        $store = new DbSessionStore(1);
+        $id = Uuid::v4();
+
+        $store->write($id, 'payload');
+        $this->expireSession($id, 5);
+
+        $this->assertFalse($store->exists($id));
+        $this->assertNotNull($this->fetchExpiresAt($id));
+    }
+
+    public function testExistsReportsASessionWithoutPayloadAsGone(): void
+    {
+        $store = new DbSessionStore(3600);
+        $id = Uuid::v4();
+
+        $store->write($id, 'payload');
+        Db::query(
+            sprintf('UPDATE `%s` SET data = NULL WHERE id = ?', $this->tableName),
+            [$id->toRfc4122()],
+        );
+
+        $this->assertFalse($store->exists($id));
+    }
+
     public function testNullPayloadIsRemovedOnRead(): void
     {
         $store = new DbSessionStore(3600);

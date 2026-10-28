@@ -178,12 +178,13 @@ class API extends \Piwik\Plugin\API
      *     title: string|null,
      *     description: string,
      *     inputSchema: array<string, mixed>,
-     *     outputSchema: array<string, mixed>|null,
+     *     outputSchema: array<string, mixed>|\stdClass|null,
      *     readOnly: bool|null,
      *     destructive: bool|null,
      *     idempotent: bool|null,
      *     openWorld: bool|null
-     * }> Registered MCP tools with schemas and behaviour hints.
+     * }> Registered MCP tools with schemas and behaviour hints. Empty schemas
+     *   and sub-schemas are `\stdClass`, so they re-encode to JSON `{}`.
      */
     public function getInternalToolCatalog(): array
     {
