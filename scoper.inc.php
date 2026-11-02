@@ -36,7 +36,11 @@ if ($isRenamingReferences) {
     $finders = array_map(function ($dependency) {
         return Finder::create()
             ->files()
-            ->in($dependency);
+            ->in($dependency)
+            // Unloadable once the patcher below drops its require, and it fails to parse before PHP 8.5.
+            ->filter(function (\SplFileInfo $file) {
+                return !str_ends_with(str_replace('\\', '/', $file->getPathname()), 'symfony/polyfill-uuid/bootstrap85.php');
+            });
     }, $dependenciesToPrefix);
 }
 
@@ -52,7 +56,29 @@ return [
     'force-no-global-alias' => $forceNoGlobalAlias,
     'prefix' => 'Matomo\\Dependencies\\' . $pluginName,
     'finders' => $finders,
-    'patchers' => [],
+    'patchers' => [
+        // polyfill-uuid's bootstrap85.php declares global UUID_TYPE_* constants unguarded (collides with other
+        // copies on PHP >= 8.5) and php-scoper cannot parse it. Drop its require; bootstrap80.php defines both
+        // behind \defined() guards. Remove once upstream guards them or php-scoper parses the file.
+        static function (string $filePath, string $prefix, string $contents): string {
+            if (!str_ends_with(str_replace('\\', '/', $filePath), 'symfony/polyfill-uuid/bootstrap80.php')) {
+                return $contents;
+            }
+
+            $patched = preg_replace(
+                '/^if \(\\\\PHP_VERSION_ID >= 80500\) \{\s*require __DIR__ \. \'\/bootstrap85\.php\';\s*\}\n/m',
+                '',
+                $contents,
+                -1,
+                $count,
+            );
+            if ($patched === null || $count !== 1) {
+                throw new \RuntimeException('polyfill-uuid bootstrap80.php no longer matches the patch in scoper.inc.php; review it.');
+            }
+
+            return $patched;
+        },
+    ],
     'include-namespaces' => $namespacesToIncludeRegexes,
     'exclude-namespaces' => $namespacesToExclude,
     'exclude-constants' => [
