@@ -1,18 +1,14 @@
 ## Changelog
 
-### Unreleased
+### 6.1.0
 
 - Updated `mcp/sdk` to 0.9.
-- Made `McpServer.serverEvent` also report tool calls and tool listings made under MCP revision `2026-07-28`, not only those in sessions opened through `initialize`. Events on that revision carry no session id; the tool events name the calling client instead.
-- Added optional `transport`, `clientName`, `clientVersion` and `protocolVersion` to `McpToolsListEvent`, and `protocolVersion` and `inputRequired` to `McpToolCallEvent`. The class docblocks describe when each is set.
-- On `2026-07-28`, a tool call that asks for more input publishes one event per retry: the ask has `inputRequired` true and `isError` false, and only the last event carries the result. `errorCode` is always the JSON-RPC code the call failed with.
-- Some `2026-07-28` traffic is not observable: `server/discover`, `subscriptions/listen`, methods that revision removed such as `ping`, any request the MCP SDK rejects before dispatching it, and notifications, which the SDK acknowledges without dispatching them. `McpServerEvent` lists them.
-- A `2026-07-28` `subscriptions/listen` request is closed after one keep-alive, about a quarter of a second, rather than held open, along with the PHP worker serving it, for the MCP SDK's default of 30 seconds. The MCP server publishes no subscribable notifications, so such a stream could only ever carry keep-alives.
-- Added support for MCP protocol revision `2026-07-28`, which carries each request's protocol declaration in the request itself instead of negotiating one through an `initialize` handshake. Clients speaking it were previously rejected with the unsupported-protocol-version error. Handshake-era clients are unaffected: one endpoint serves both, and which one answers is decided per request.
-- Changed the protocol error for a `tools/call` naming a tool this server does not expose from `-32601` (method not found) to `-32602` (invalid params), following the SDK: `tools/call` itself exists, it is the tool name in its parameters that does not. This covers a misspelled tool name as well as the raw API tools while the configured access mode hides them.
-- Changed `structuredContent` to `null` when a tool returns a list, including an empty array, under the session-based revisions up to `2025-11-25`, which only allow a JSON object there. The list still reaches the client as text in `content`. This affects tools contributed by other plugins; built-in tools return keyed records and are unaffected.
-- Changed a tool call whose `structuredContent` does not match the tool's declared `outputSchema` to return an `isError` result naming the mismatch, following the SDK, where it used to send the content unchecked. Built-in tools match their schemas; a tool registered through `McpServer.addTools` that declares an output schema it does not keep now fails.
-- Changed the response to an unsupported `MCP-Protocol-Version` header from `-32602` to `-32022` (unsupported protocol version), which carries the versions this server accepts in the error's `data` so a client can pick one and retry. The HTTP status stays `400`.
+- Added support for MCP protocol revision `2026-07-28`, which declares the protocol per request instead of through an `initialize` handshake. The same endpoint keeps serving session-based clients. `subscriptions/listen` requests are closed after one keep-alive instead of holding a PHP worker for 30 seconds.
+- `McpServer.serverEvent` now also reports tool calls and tool listings on `2026-07-28`. These events carry no session id; tool events identify the client instead. Added optional `transport`, `clientName`, `clientVersion` and `protocolVersion` to `McpToolsListEvent`, `protocolVersion` to `McpToolCallEvent`, and a new `McpToolInputRequiredEvent`. Traffic the SDK answers without dispatching (such as `server/discover`, `subscriptions/listen` and notifications) is not observable; see `McpServerEvent`.
+- A tool registered through `McpServer.addTools` with an invalid input schema is now logged and left out, instead of failing every MCP request with HTTP 500.
+- Changed error responses: an unsupported `MCP-Protocol-Version` header returns `-32022` (was `-32602`) and lists the accepted versions in `data`; an unknown tool returns `-32602` on `2026-07-28` and through `API::callInternalTool()` (session-based revisions keep `-32601`); a tool result that cannot be JSON-encoded returns `-32603` instead of an empty HTTP 202.
+- Changed `structuredContent` to follow the SDK: it is `null` when a tool returns MCP `Content` objects, and on session-based revisions when a returned object encodes as a JSON list. `API::callInternalTool()` keeps a scalar result as `structuredContent` when the tool declares an output schema.
+- Upgrade note: during a mixed 6.0.x/6.1.0 rollout, a session-based client's answer to an input request sent by a 6.0.x worker is dropped if it reaches a 6.1.0 worker. Only third-party tools that ask for input are affected.
 
 ### 6.0.1
 
