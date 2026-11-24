@@ -55,7 +55,7 @@ Configure raw Matomo API tool access in **Administration -> System -> General Se
 - `Partial API access`: shows `matomo_api_get`, `matomo_api_list`, and only the CRUD-specific execution tools enabled by the **Read methods**, **Create methods**, **Update methods**, and **Delete methods** checkboxes. Each checkbox is independent — selecting Create does not automatically include Read; check both if you want both.
 - `Full API access`: shows `matomo_api_get`, `matomo_api_list`, all CRUD-specific execution tools, and `matomo_api_call_full` for non-restricted methods that need unrestricted execution.
 - The dedicated report tools remain available independently of this setting.
-- Permanently restricted methods in `RawApiMethodPolicy` remain blocked in every mode.
+- Permanently restricted methods remain blocked in every mode.
 - Low-confidence or unclassified direct API methods require `Full API access`.
 - Direct API access can expose raw or personal data depending on enabled Matomo features. Review privacy and security requirements before enabling it, and consult your DPO or compliance owner when needed.
 
@@ -95,12 +95,11 @@ The plugin is focused on read-oriented analytics workflows. The exact tool surfa
 
 Some tools accept equivalent ways of writing the same argument and rewrite them to the canonical form silently. A rewritten request is still validated against the tool's published input schema, and access checks and domain validation run afterwards, so this cannot widen what a caller may read or change.
 
-Argument problems are reported on two channels. Failures against the tool's published input schema keep the JSON-RPC `-32602` (invalid params) error; this includes combining `reportUniqueId` with `apiModule` or `apiAction`, and a parameter object supplied as a string that is not visibly an object (a bare word or a quoted scalar keeps its schema type error). Problems found while normalizing arguments return a normal tool result with `isError: true`: contradictory raw-API selectors, conflicting aliases or parameter locations, a method name outside the `Module.action` form, a selector value longer than 256 bytes, and a parameter object string that opens as an object but does not decode as a bounded JSON object. These name the JSON pointers involved without repeating the values at them, so a segment expression or a token pasted into a parameter object is not echoed back.
-
-A `segment` Matomo cannot parse, or one naming a field this Matomo does not provide, is not an argument problem in the sense above — it is reported as a tool result error naming the segment as the problem, without repeating the expression.
+An argument a tool cannot accept is rejected with a message naming the argument at fault. Where a tool reports arguments that contradict each other, or a segment Matomo cannot parse, the message does not repeat the value, so a segment expression or a token pasted into an argument is not echoed back.
 
 ## Troubleshooting
 
 - `401 Unauthorized`: verify the Bearer token is present and active. If you use OAuth2, verify the client completed authorization successfully and is sending a valid access token. If you use `token_auth`, verify you are sending `Authorization: Bearer <token_auth>` and that the token belongs to a user with access to the requested site data.
 - `403 Forbidden`: if MCP is disabled, enable MCP in **Administration -> System -> General Settings -> McpServer**. If MCP is already enabled, verify the authenticated Matomo user behind the OAuth2 access token or `token_auth` has access to the requested site or report data and does not exceed the configured maximum MCP privilege level
 - `400 Bad Request`: verify the client is using the exact MCP endpoint and is not proxying requests through `API.getBulkRequest`.
+- A tool call fails with an internal error: check the Matomo log. A tool result that could not be sent to the client is logged as a warning naming the tool.
