@@ -602,7 +602,35 @@ class McpServerFactoryTest extends TestCase
         $response = $this->runModernListTools();
 
         self::assertSame(200, $response->getStatusCode());
-        self::assertStringNotContainsString('"error"', $this->body($response));
+        $payload = json_decode($this->body($response), true);
+        self::assertIsArray($payload);
+        self::assertArrayNotHasKey('error', $payload);
+        $result = $payload['result'] ?? null;
+        self::assertIsArray($result);
+        self::assertIsArray($result['tools'] ?? null);
+    }
+
+    /**
+     * A `2026-07-28` client opens with `server/discover` instead of `initialize`. The SDK answers it
+     * ahead of any handler, so this only holds while nothing in front of the transport rejects it.
+     */
+    public function testTransportAnswersServerDiscoverOnTheModernEra(): void
+    {
+        $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
+        $this->setRequestHost('analytics.example.com');
+
+        $response = $this->runModern('server/discover');
+
+        self::assertSame(200, $response->getStatusCode());
+        $payload = json_decode($this->body($response), true);
+        self::assertIsArray($payload);
+        self::assertSame('modern-1', $payload['id'] ?? null);
+        self::assertArrayNotHasKey('error', $payload);
+        $result = $payload['result'] ?? null;
+        self::assertIsArray($result);
+        self::assertIsArray($result['capabilities'] ?? null);
+        self::assertIsArray($result['supportedVersions'] ?? null);
+        self::assertContains(ProtocolVersion::V2026_07_28->value, $result['supportedVersions']);
     }
 
     /**
