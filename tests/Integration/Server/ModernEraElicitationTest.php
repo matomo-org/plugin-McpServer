@@ -19,6 +19,10 @@ use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
 use Piwik\Config;
 use Piwik\Log\LoggerInterface;
+use Piwik\Piwik;
+use Piwik\Plugins\McpServer\Contracts\Events\McpServerEvent;
+use Piwik\Plugins\McpServer\Contracts\Events\McpToolCallEvent;
+use Piwik\Plugins\McpServer\Contracts\Events\McpToolInputRequiredEvent;
 use Piwik\Plugins\McpServer\McpServerFactory;
 use Piwik\Plugins\McpServer\Support\Logging\ToolCallParameterFormatter;
 use Piwik\Plugins\McpServer\tests\Framework\AskingMcpTool;
@@ -40,6 +44,9 @@ class ModernEraElicitationTest extends IntegrationTestCase
     /** @var array<mixed>|null */
     private ?array $originalMcpServerConfig = null;
 
+    /** @var list<McpToolCallEvent|McpToolInputRequiredEvent> */
+    private array $toolEvents = [];
+
     public function setUp(): void
     {
         parent::setUp();
@@ -47,6 +54,13 @@ class ModernEraElicitationTest extends IntegrationTestCase
         $originalConfig = Config::getInstance()->McpServer ?? null;
         $this->originalMcpServerConfig = is_array($originalConfig) ? $originalConfig : null;
         Config::getInstance()->McpServer = [];
+
+        $this->toolEvents = [];
+        Piwik::addAction('McpServer.serverEvent', function (McpServerEvent $event): void {
+            if ($event instanceof McpToolCallEvent || $event instanceof McpToolInputRequiredEvent) {
+                $this->toolEvents[] = $event;
+            }
+        });
     }
 
     public function tearDown(): void
@@ -67,6 +81,11 @@ class ModernEraElicitationTest extends IntegrationTestCase
             'inputResponses' => ['elicitation_1' => $this->answer('north')],
         ]);
         self::assertSame([['type' => 'text', 'text' => 'north']], $final['content']);
+
+        self::assertCount(2, $this->toolEvents);
+        self::assertInstanceOf(McpToolInputRequiredEvent::class, $this->toolEvents[0]);
+        self::assertInstanceOf(McpToolCallEvent::class, $this->toolEvents[1]);
+        self::assertFalse($this->toolEvents[1]->isError);
     }
 
     /**
@@ -79,6 +98,7 @@ class ModernEraElicitationTest extends IntegrationTestCase
         self::assertIsArray($first['inputRequests'] ?? null);
         self::assertSame(['elicitation_1'], array_keys($first['inputRequests']));
 
+        $eventsBefore = count($this->toolEvents);
         $answer = 'client answer that must not be echoed';
         $response = $this->postToolCall($this->buildServer(2), 'round-2', [
             'inputResponses' => ['elicitation_1' => $this->answer($answer)],
@@ -91,6 +111,12 @@ class ModernEraElicitationTest extends IntegrationTestCase
         self::assertSame(JsonRpcError::INTERNAL_ERROR, $error->code);
         self::assertSame('The server could not carry its own state across a round of input.', $error->message);
         self::assertSame('round-2', $error->id);
+
+        $roundEvents = array_slice($this->toolEvents, $eventsBefore);
+        self::assertCount(1, $roundEvents);
+        self::assertInstanceOf(McpToolCallEvent::class, $roundEvents[0]);
+        self::assertTrue($roundEvents[0]->isError);
+        self::assertSame(JsonRpcError::INTERNAL_ERROR, $roundEvents[0]->errorCode);
     }
 
     public function testRetryCarryingRequestStateIsRejectedAsInvalidParams(): void
@@ -102,6 +128,7 @@ class ModernEraElicitationTest extends IntegrationTestCase
 
         self::assertSame(400, $response->getStatusCode());
         self::assertSame(JsonRpcError::INVALID_PARAMS, McpTestHelper::decodeError($response)->code);
+        self::assertSame([], $this->toolEvents);
     }
 
     /**

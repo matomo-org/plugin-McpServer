@@ -115,12 +115,30 @@ Before editing:
 - Do not bypass existing support helpers if pagination, normalization, logging, or error mapping already has a home.
 - Prefer matching existing domain grouping and naming patterns over inventing a new layout for a small feature.
 
+### Serving both protocol eras
+
+The endpoint answers two MCP lifecycles from one URL, and the SDK's transport decides per request which one serves it:
+
+- The handshake era (`2024-11-05` through `2025-11-25`) negotiates a protocol version at `initialize` and carries a session, persisted through `Session/DbSessionStore.php`, across later requests.
+- The modern era (`2026-07-28`) has neither. Each request declares its own protocol version, client identity and client capabilities in `params._meta`, mirrors them onto the standard request headers the server validates against, and is served with no session at all.
+
+What this means when changing server behavior:
+
+- Assume neither an `initialize` handshake nor a session. Anything a request needs must be derivable from that request. The session object a modern-era handler receives is a throwaway the SDK creates per request; treat its id as an implementation detail, never as a client identity.
+- Behavior that must hold for both eras belongs in a request handler (or a decorator around one), or, for observability, on the SDK event seam. It does not belong in transport middleware.
+- Transport middleware pinned in `McpServerFactory::createTransport()` runs before the era is known, so only rules true of both eras belong there. Anything era-specific is the transport's own business — see the method's docblock for what that means for the protocol-version header rule.
+- `server/discover` and `subscriptions/listen` are answered inside the SDK, ahead of any registered handler and any SDK event. They cannot be decorated, declined, or observed; the only lever is builder configuration.
+- In-process calls through `Support/Api/InternalToolCaller.php` have neither era's wire format; `createSession()` pins them to `2026-07-28` so `structuredContent` keeps a scalar result a tool's output schema declares. Any SDK behaviour that branches on the revision applies to them as the modern era.
+- Re-check the pinned middleware list, the internal caller's pinned revision, and this section, when bumping `mcp/sdk`. All three encode where the SDK draws the line between the eras, and it has moved with every minor release so far: 0.8 added the modern era, and 0.9 started dispatching SDK events for it.
+
 ### Extending MCP protocol handling
 
-- Keep `Server/ServerEventBridge.php` aligned with the server's protocol surface. Every completed MCP request and every received MCP notification handled through the SDK event seam must publish exactly one plugin-owned event through `McpServer.serverEvent`; explicit transport lifecycle signals such as session termination must be bridged at their nearest reliable boundary.
-- When adding support for a request, notification, or transport lifecycle signal, update the bridge and its integration tests in the same change. Preserve the generic `McpServerEvent` fallback for methods without a richer contract, and add a dedicated event subclass only when method-specific data is useful to subscribers.
+- Publish observability from a layer both eras reach, at the point where the outcome the client receives is settled. `Server/ServerEventBridge.php` publishes `tools/call` from the SDK's final response or error event, since the SDK can still change the outcome after the handler returns, plus `initialize` and the generic fallback. `Server/Handler/Request/PublishedListToolsHandler.php` publishes `tools/list`, which the bridge skips. Caller identity resolves through `Server/ObservedCaller.php`, so a modern-era event reports no session id.
+- Every completed MCP request and every received MCP notification the plugin can observe must publish exactly one plugin-owned event through `McpServer.serverEvent`; explicit transport lifecycle signals such as session termination must be bridged at their nearest reliable boundary.
+- When adding support for a request, notification, or transport lifecycle signal, update the publishing layer and its integration tests in the same change. Preserve the generic `McpServerEvent` fallback for methods without a richer contract, and add a dedicated event subclass only when method-specific data is useful to subscribers.
+- Publishing must never disrupt the MCP response: guard every publish and log the failure at debug level, the way the bridge and the decorators already do.
 - The bridge only observes. A rule that changes a call's outcome on the event seam goes in a dispatcher decorating it, so the bridge publishes the outcome the client receives.
-- Keep vendored SDK event and schema types inside the bridge or other infrastructure adapters. Public event payloads must use types under `Contracts/Events` so subscribers never depend on the bundled SDK.
+- Keep vendored SDK event and schema types inside the bridge, the handler decorators, or other infrastructure adapters. Public event payloads must use types under `Contracts/Events` so subscribers never depend on the bundled SDK.
 
 ### Testing expectations for new behavior
 

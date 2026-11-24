@@ -22,6 +22,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Piwik\Log\LoggerInterface;
+use Piwik\Plugins\McpServer\Server\ObservedCaller;
 use Piwik\Plugins\McpServer\Support\Logging\McpToolCallOrigin;
 use Piwik\Plugins\McpServer\Support\Logging\ToolCallParameterFormatter;
 
@@ -172,13 +173,15 @@ final class ObservedCallToolHandler implements RequestHandlerInterface
         return is_scalar($sessionId) ? (string) $sessionId : 'unknown';
     }
 
+    /** `none` for modern-era requests, `unknown` for a session id that cannot be read; see {@see ObservedCaller}. */
     private function resolveSessionId(SessionInterface $session): string
     {
-        try {
-            return $session->getId()->toRfc4122();
-        } catch (\Throwable) {
-            return 'unknown';
+        $caller = ObservedCaller::fromSession($session);
+        if ($caller->sessionId !== null) {
+            return $caller->sessionId;
         }
+
+        return $caller->modernEra ? 'none' : 'unknown';
     }
 
     private function resolveCallOrigin(SessionInterface $session): string

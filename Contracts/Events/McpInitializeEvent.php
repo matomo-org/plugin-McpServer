@@ -13,6 +13,8 @@ namespace Piwik\Plugins\McpServer\Contracts\Events;
 
 /**
  * An MCP `initialize` request completed: a client established a session and announced itself.
+ *
+ * Handshake-era only: MCP revision `2026-07-28` has no `initialize`; see {@see McpServerEvent}.
  */
 final class McpInitializeEvent extends McpServerEvent
 {

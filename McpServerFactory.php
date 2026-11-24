@@ -19,6 +19,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ToolAnnotations;
 use Matomo\Dependencies\McpServer\Mcp\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Builder;
+use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\ListToolsHandler;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionStoreInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
@@ -31,6 +32,7 @@ use Piwik\Plugins\McpServer\Contracts\McpToolAnnotations;
 use Piwik\Plugins\McpServer\Contracts\McpToolIcon;
 use Piwik\Plugins\McpServer\Server\Handler\Request\CompatibleCallToolHandler;
 use Piwik\Plugins\McpServer\Server\Handler\Request\ObservedCallToolHandler;
+use Piwik\Plugins\McpServer\Server\Handler\Request\PublishedListToolsHandler;
 use Piwik\Plugins\McpServer\Server\InternalAccess;
 use Piwik\Plugins\McpServer\Server\ServerEventBridge;
 use Piwik\Plugins\McpServer\Server\Transport\MatomoHostValidationMiddleware;
@@ -47,6 +49,8 @@ final class McpServerFactory
      * reads as "never close".
      */
     private const SUBSCRIPTION_LIFETIME_SECONDS = 0.001;
+
+    private const TOOL_LIST_PAGE_SIZE = 50;
 
     private const DEFAULT_TOOL_CALL_LOG_LEVEL = 'DEBUG';
     /** @var array<int, string> */
@@ -135,6 +139,7 @@ final class McpServerFactory
             ->setSession($this->sessionStore)
             ->setContainer($this->container)
             ->setSubscriptionLifetime(self::SUBSCRIPTION_LIFETIME_SECONDS)
+            ->setPaginationLimit(self::TOOL_LIST_PAGE_SIZE)
             ->setCapabilities(new ServerCapabilities(
                 tools: true,
                 // Use null to avoid advertising listChanged capabilities we don't implement.
@@ -183,6 +188,11 @@ final class McpServerFactory
             );
         }
         $builder->addRequestHandler($activeCallToolHandler);
+        // Listings are published by this decorator; tool calls by the event seam below.
+        $builder->addRequestHandler(new PublishedListToolsHandler(
+            new ListToolsHandler($registry, self::TOOL_LIST_PAGE_SIZE),
+            $this->logger,
+        ));
 
         // Observability seam: publish each completed request and received notification as a
         // neutral McpServerEvent so other plugins can observe MCP usage without depending on the SDK.

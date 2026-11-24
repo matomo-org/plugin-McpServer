@@ -16,7 +16,9 @@ use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandler;
 use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Exception\ToolCallException as SdkToolCallException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Implementation;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\MessageInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
@@ -28,6 +30,8 @@ use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\CallToolHandler;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\Session;
+use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 use PHPUnit\Framework\TestCase;
 use Piwik\Log\LoggerInterface;
@@ -202,6 +206,62 @@ class ObservedCallToolHandlerTest extends TestCase
         self::assertInstanceOf(Response::class, $response);
         self::assertInstanceOf(CallToolResult::class, $response->result);
         self::assertTrue($response->result->isError);
+    }
+
+    public function testModernEraCallLogsNoSessionInsteadOfTheThrowawayId(): void
+    {
+        $registry = new Registry();
+        $logger = $this->createMock(LoggerInterface::class);
+        // What the SDK hands a 2026-07-28 request: a fresh in-memory session
+        // carrying that request's own declaration.
+        $session = $this->createSession('a7c3e1f0-5b2d-4e8a-9c6f-1d4b7e0a3c52');
+        $session->set(RequestMeta::class, new RequestMeta(
+            ProtocolVersion::V2026_07_28->value,
+            new ClientCapabilities(),
+            new Implementation('test-client', '1.0.0'),
+        ));
+        $request = (new CallToolRequest('demo_tool', []))->withId('r-modern');
+
+        $registry->registerTool(
+            $this->createTool('demo_tool', ['type' => 'object', 'properties' => [], 'required' => []]),
+            static fn (): CallToolResult => new CallToolResult([new TextContent('ok')]),
+        );
+
+        $logger->expects(self::once())
+            ->method('debug')
+            ->with(
+                self::stringStartsWith('MCP Tool Call successful:'),
+                self::callback(static fn (mixed $context): bool => is_array($context)
+                    && ($context['mcp_session_id'] ?? null) === 'none'
+                    && ($context['session_id'] ?? null) === 'none'),
+            );
+
+        $this->createObservedHandler($registry, $logger, false)->handle($request, $session);
+    }
+
+    public function testUnreadableHandshakeSessionIdIsLoggedAsUnknownNotNone(): void
+    {
+        $registry = new Registry();
+        $logger = $this->createMock(LoggerInterface::class);
+        $session = $this->createMock(SessionInterface::class);
+        $session->method('getId')->willThrowException(new \RuntimeException('no id'));
+        $request = (new CallToolRequest('demo_tool', []))->withId('r-unreadable');
+
+        $registry->registerTool(
+            $this->createTool('demo_tool', ['type' => 'object', 'properties' => [], 'required' => []]),
+            static fn (): CallToolResult => new CallToolResult([new TextContent('ok')]),
+        );
+
+        $logger->expects(self::once())
+            ->method('debug')
+            ->with(
+                self::stringStartsWith('MCP Tool Call successful:'),
+                self::callback(static fn (mixed $context): bool => is_array($context)
+                    && ($context['mcp_session_id'] ?? null) === 'unknown'
+                    && ($context['session_id'] ?? null) === 'unknown'),
+            );
+
+        $this->createObservedHandler($registry, $logger, false)->handle($request, $session);
     }
 
     public function testAskForInputIsLoggedAsAnAskNotAFailure(): void
