@@ -4,7 +4,7 @@
         "ConnectEndpointTitle": "Endpoint",
         "ConnectGeneralSettingsHelp": "Gerencie as configurações do servidor MCP em %1$sConfigurações gerais%2$s.",
         "ConnectInClientAuthToken": "%1$sToken:%2$s seu Matomo %3$stoken auth%4$s",
-        "ConnectInClientAuthType": "%1$sType:%2$s Bearer token",
+        "ConnectInClientAuthType": "%1$sType:%2$s Token de portador",
         "ConnectInClientStepAuth": "Configurar a autenticação.",
         "ConnectInClientStepAuthOAuth2Preferred": "Se o seu cliente MCP suportar OAuth2, escolha OAuth2 e complete o fluxo de autorização usando um cliente OAuth2 configurado para o seu Matomo.",
         "ConnectInClientStepAuthTokenAlternative": "Alternativamente, conecte-se usando um Matomo %1$stoken auth%2$s como um token do tipo Bearer.",
