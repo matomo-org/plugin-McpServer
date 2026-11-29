@@ -91,7 +91,8 @@ class McpServerTest extends IntegrationTestCase
         $message = McpTestHelper::decodeError($response);
 
         self::assertSame(JsonRpcError::PARSE_ERROR, $message->code);
-        self::assertSame('Syntax error', $message->message);
+        // PHP 8.6+ appends the error location (e.g. "Syntax error near location 1:2") to JsonException messages.
+        self::assertMatchesRegularExpression('/^Syntax error( near location \d+:\d+)?$/', $message->message);
     }
 
     public function testInitializeBatch(): void
