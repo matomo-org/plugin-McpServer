@@ -24,6 +24,8 @@ use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandle
 use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ToolReference;
 use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RegistryException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ToolNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\RequestContext;
@@ -48,14 +50,17 @@ use Piwik\Plugins\McpServer\Support\Normalization\ToolIntakeProfiles;
  *   to one canonical form, so equivalent selectors and known key aliases converge. It runs ahead
  *   of validation and the canonical result is what gets validated and dispatched, so a recovery
  *   cannot skip a schema constraint. A recovery is silent; only a contradiction is reported.
- * - normalizeArgumentsForValidation(): an empty parameter object cannot arrive here as one. The
- *   SDK decodes the request body with `json_decode(assoc: true)`, which maps both `{}` and `[]`
- *   to PHP `[]`, and its `SchemaValidator` promotes only non-empty associative arrays back to
- *   `stdClass`, so either spelling reaches an `object`-typed field as an array and fails. The
- *   substitution is therefore what lets a spec-correct client send `{}`, not only a tolerance for
- *   the LLM clients that emit `[]`. The fields that accept it come from the tool's intake profile,
- *   so {@see ToolIntakeProfiles} stays the one place declaring what a tool recovers. A tool with
- *   no profile gets no substitution.
+ * - objectFieldsAsArrays(): the SDK decodes `arguments` with nested JSON objects kept as
+ *   `\stdClass`, while the intake engine reads and writes a parameter object as a PHP array. The
+ *   object fields a tool's intake profile registers are therefore folded to arrays before
+ *   normalization, so `{}` and `[]` both reach the engine as `[]` and are dispatched as `[]`. A
+ *   tool with no profile keeps the SDK's decoding.
+ * - normalizeArgumentsForValidation(): after that fold an empty parameter object is `[]`, which
+ *   the `SchemaValidator` reads as a JSON array and an `object`-typed field rejects. Substituting
+ *   `{}` for validation is what lets a spec-correct client send `{}`, not only a tolerance for the
+ *   LLM clients that emit `[]`. The fields that accept it come from the tool's intake profile, so
+ *   {@see ToolIntakeProfiles} stays the one place declaring what a tool recovers. A tool with no
+ *   profile gets no substitution.
  * - coerceIntegerStringsForValidation(): promotes pure integer strings (e.g. "1") to
  *   integers for `integer`-typed arguments, which smaller LLMs frequently stringify. This covers
  *   every tool, profiled or not, and is the only place the promotion happens; intake profiles
@@ -63,8 +68,9 @@ use Piwik\Plugins\McpServer\Support\Normalization\ToolIntakeProfiles;
  * - It catches this plugin's {@see McpToolCallException} rather than the SDK's
  *   ToolCallException.
  *
- * Argument problems leave through two channels: schema validation keeps the SDK handler's JSON-RPC
- * `Error`, so a client relying on `-32602` for invalid params keeps seeing it, while an
+ * Argument problems leave through two channels: schema validation, and an argument the SDK's
+ * `ReferenceHandler` cannot cast or finds missing, keep the SDK handler's JSON-RPC `-32602` `Error`,
+ * so a client relying on `-32602` for invalid params keeps seeing it, while an
  * {@see ArgumentIssueException} from normalization returns an `isError` result, which clients
  * surface to the model that can act on it.
  *
@@ -121,6 +127,7 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
 
         $profile = ToolIntakeProfiles::forToolClass($this->toolClasses[$toolName] ?? null);
         if ($profile !== null) {
+            $rawArguments = self::objectFieldsAsArrays($profile, $rawArguments);
             try {
                 $rawArguments = (new IntakeNormalizer($profile))->normalize($rawArguments);
             } catch (ArgumentIssueException $e) {
@@ -166,7 +173,15 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
             $protocolVersion = (new RequestContext($session, $request))->getProtocolVersion();
             if (!$result instanceof CallToolResult) {
                 $structuredContent = self::extractStructuredContent($reference, $result, $protocolVersion);
-                $result = new CallToolResult($reference->formatResult($result), structuredContent: $structuredContent);
+                // SEP-2106, as the SDK handler: a primitive `structuredContent` needs its JSON in `content`.
+                $content = $structuredContent === null || is_scalar($structuredContent)
+                    ? [new TextContent(json_encode(
+                        $structuredContent,
+                        \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR
+                        | \JSON_INVALID_UTF8_SUBSTITUTE,
+                    ))]
+                    : $reference->formatResult($result);
+                $result = new CallToolResult($content, structuredContent: $structuredContent);
             }
 
             return $this->sendable($toolName, new Response($request->getId(), $result));
@@ -179,7 +194,16 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
             // Rethrown so the SDK can answer -32021 on 2026-07-28; the catch-all
             // below would turn it into an internal error.
             throw $e;
-        } catch (\Throwable) {
+        } catch (SessionRequiredException $e) {
+            // Rethrown like the SDK handler does, so the SDK answers it with its own message.
+            throw $e;
+        } catch (\Throwable $e) {
+            // An argument the SDK's ReferenceHandler cannot cast to the parameter type, or a
+            // required one that is missing: invalid params, as the SDK handler answers it.
+            if ($e instanceof RegistryException && $e->isInvalidParams()) {
+                return Error::forInvalidParams($e->getMessage(), $request->getId());
+            }
+
             return Error::forInternalError('Error while executing tool', $request->getId());
         }
     }
@@ -209,8 +233,50 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
     }
 
     /**
+     * Folds the object fields the profile registers from the SDK's `\stdClass` to arrays, the form
+     * the intake engine handles. Every nested object inside such a field is folded too, as the
+     * SDK's `ReferenceHandler` does for an `array` parameter on dispatch. The SDK's own folding
+     * helper is internal to it, hence the local one.
+     *
+     * @param array<string, mixed> $arguments
+     *
+     * @return array<string, mixed>
+     */
+    private static function objectFieldsAsArrays(ToolIntakeProfile $profile, array $arguments): array
+    {
+        $fields = $profile->objectFields;
+        if ($profile->parameterContainer !== null) {
+            $fields[] = $profile->parameterContainer;
+        }
+
+        foreach ($fields as $field) {
+            if (($arguments[$field] ?? null) instanceof \stdClass) {
+                $arguments[$field] = self::objectsAsArrays($arguments[$field]);
+            }
+        }
+
+        return $arguments;
+    }
+
+    private static function objectsAsArrays(mixed $value): mixed
+    {
+        if ($value instanceof \stdClass) {
+            $value = get_object_vars($value);
+        }
+
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        return array_map(self::objectsAsArrays(...), $value);
+    }
+
+    /**
      * An array stays structured content on every revision, as in 6.0, where the SDK drops a list on
      * the handshake revisions. An array holding `Content` is still left out.
+     *
+     * @return mixed the structured content, which may be null, or {@see StructuredContent::Absent}
+     *               when there is none to send
      */
     private static function extractStructuredContent(
         ToolReference $reference,

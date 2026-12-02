@@ -31,9 +31,10 @@ namespace Piwik\Plugins\McpServer\Contracts\Events;
  * live SDK request/response/session objects.
  *
  * MCP revision `2026-07-28` has no handshake and no session: {@see $sessionId} is null, no session
- * lifecycle event is published, and tool events carry the per-request client identity. Not
- * observed there: `server/discover`, `subscriptions/listen`, removed methods such as `ping`,
- * requests the SDK rejects before dispatch, and notifications. {@see McpToolInputRequiredEvent}
+ * lifecycle event is published, and tool events carry the per-request client identity.
+ * `server/discover` is published with this base event. Not observed there:
+ * `subscriptions/listen`, removed methods such as `ping`, requests the SDK rejects before
+ * dispatch, and notifications. {@see McpToolInputRequiredEvent}
  * shares the `tools/call` method, so count calls by {@see McpToolCallEvent}, not by {@see $method}.
  *
  * A tool call whose client disconnects before the final frame of a streamed response publishes no

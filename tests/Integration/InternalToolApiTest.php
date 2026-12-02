@@ -18,6 +18,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Piwik\Access;
@@ -332,6 +333,101 @@ class InternalToolApiTest extends IntegrationTestCase
         self::assertEquals(new \stdClass(), $result['structuredContent']['filters']);
     }
 
+    public function testCallInternalToolSendsAnArrayResultAsCompactJsonText(): void
+    {
+        $tool = $this->resultTool('matomo_array_tool', static fn (): array => ['name' => 'demo', 'rows' => [1, 2]]);
+
+        $result = $this->callContributedTool($tool);
+
+        self::assertSame('{"name":"demo","rows":[1,2]}', $result['content'][0]['text'] ?? null);
+    }
+
+    /**
+     * SEP-2106: a scalar or `null` result the tool's output schema declares is structured content
+     * whose JSON is the text. `structuredContent` reads `null` both for an explicit `null` and when
+     * there is none, which the text tells apart.
+     */
+    public function testCallInternalToolSendsAScalarOrNullStructuredResultAsItsJsonText(): void
+    {
+        $string = $this->callContributedTool(
+            $this->resultTool('matomo_string_schema_tool', static fn (): string => 'plain words', ['type' => 'string']),
+        );
+        self::assertSame('plain words', $string['structuredContent']);
+        self::assertSame('"plain words"', $string['content'][0]['text'] ?? null);
+
+        $explicitNull = $this->callContributedTool(
+            $this->resultTool('matomo_null_schema_tool', static fn (): mixed => null, ['type' => 'null']),
+        );
+        self::assertNull($explicitNull['structuredContent']);
+        self::assertSame('null', $explicitNull['content'][0]['text'] ?? null);
+
+        $absent = $this->callContributedTool(
+            $this->resultTool('matomo_null_tool', static fn (): mixed => null),
+        );
+        self::assertNull($absent['structuredContent']);
+        self::assertSame('(null)', $absent['content'][0]['text'] ?? null);
+    }
+
+    public function testCallInternalToolReturnsIsErrorWhenToolNeedsASession(): void
+    {
+        // The handler chain lets this exception through for the SDK to answer -32603; an
+        // in-process caller gets the same outcome as an isError payload.
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->method('handle')->willThrowException(
+            new SessionRequiredException('Requests to the client need a session.'),
+        );
+        $access = new InternalAccess($this->createMock(RegistryInterface::class), $handler);
+
+        $result = (new InternalToolCaller($this->createMock(LoggerInterface::class)))
+            ->call($access, 'matomo_session_tool', []);
+
+        self::assertTrue($result['isError']);
+        self::assertNull($result['structuredContent']);
+        self::assertSame([['type' => 'text', 'text' => 'Error while executing tool']], $result['content']);
+
+        $event = $this->singleCapturedToolCallEvent();
+        self::assertSame('matomo_session_tool', $event->toolName);
+        self::assertTrue($event->isError);
+        self::assertSame(JsonRpcError::INTERNAL_ERROR, $event->errorCode);
+    }
+
+    public function testCallInternalToolReportsAnArgumentThatCannotBeCastAsInvalidParams(): void
+    {
+        $tool = new class () extends McpTool {
+            protected function init(): void
+            {
+                $this->name = 'matomo_typed_tool';
+                $this->description = 'Test-only tool whose schema is looser than its parameter types.';
+                $this->annotations = new McpToolAnnotations(
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                    idempotentHint: true,
+                    openWorldHint: false,
+                );
+                $this->inputSchema = [
+                    'type' => 'object',
+                    'properties' => ['count' => ['description' => 'Any value; execute() needs an int.']],
+                ];
+            }
+
+            /**
+             * @return array<string, int>
+             */
+            public function execute(int $count): array
+            {
+                return ['count' => $count];
+            }
+        };
+
+        $result = $this->callContributedTool($tool, ['count' => 'many']);
+
+        self::assertTrue($result['isError']);
+        $text = $result['content'][0]['text'] ?? null;
+        self::assertIsString($text);
+        self::assertStringStartsWith('Parameter `count`: ', $text);
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $this->singleCapturedToolCallEvent()->errorCode);
+    }
+
     public function testGetInternalToolCatalogIsReachableViaProcessRequest(): void
     {
         // Simulates a controller (or other non-API entry) dispatching the
@@ -481,9 +577,10 @@ class InternalToolApiTest extends IntegrationTestCase
     /**
      * Calls the tool through the real factory's handler chain, as a plugin-contributed tool runs.
      *
+     * @param array<string, mixed> $arguments
      * @return array{content: list<array<string, mixed>>, structuredContent: mixed, isError: bool}
      */
-    private function callContributedTool(McpTool $tool): array
+    private function callContributedTool(McpTool $tool, array $arguments = []): array
     {
         $factory = new McpServerFactory(
             $this->createMock(LoggerInterface::class),
@@ -494,7 +591,7 @@ class InternalToolApiTest extends IntegrationTestCase
         );
 
         return (new InternalToolCaller($this->createMock(LoggerInterface::class)))
-            ->call($factory->createInternalAccess(), $tool->getName(), []);
+            ->call($factory->createInternalAccess(), $tool->getName(), $arguments);
     }
 
     /**

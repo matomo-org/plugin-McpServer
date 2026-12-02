@@ -558,7 +558,10 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
         self::assertSame([], $captured);
     }
 
-    public function testDeleteForUnknownSessionDoesNotPublishSessionEndEvent(): void
+    /**
+     * `mcp/sdk` 0.10 answers the DELETE of a session it does not know with 404.
+     */
+    public function testDeleteForUnknownSessionIsNotFoundAndDoesNotPublishSessionEndEvent(): void
     {
         $this->setMcpEnabled(true);
         Access::getInstance()->setSuperUserAccess(true);
@@ -577,7 +580,43 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
         );
         $response = $api->mcp();
 
-        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(404, $response->getStatusCode());
+        self::assertSame([], $captured);
+    }
+
+    /**
+     * A session ended by a DELETE is unknown afterwards, so a second DELETE is 404 as well.
+     */
+    public function testDeleteForAlreadyEndedSessionIsNotFoundAndDoesNotPublishSessionEndEvent(): void
+    {
+        $this->setMcpEnabled(true);
+        Access::getInstance()->setSuperUserAccess(true);
+
+        $_GET['module'] = 'API';
+        $_GET['method'] = 'McpServer.mcp';
+        $_GET['format'] = 'mcp';
+
+        $initializeResponse = $this->createApiWithRequest(
+            $this->createRequest(McpTestHelper::makeInitializeRequest('delete-twice-init')),
+        )->mcp();
+        McpTestHelper::decodeResponse($initializeResponse);
+        $sessionId = $initializeResponse->getHeaderLine('Mcp-Session-Id');
+
+        $firstDelete = $this->createApiWithRequest(
+            $this->createRequest('', 'DELETE', ['Mcp-Session-Id' => $sessionId]),
+        )->mcp();
+        self::assertSame(200, $firstDelete->getStatusCode());
+
+        $captured = [];
+        Piwik::addAction('McpServer.serverEvent', static function (McpServerEvent $event) use (&$captured): void {
+            $captured[] = $event;
+        });
+
+        $secondDelete = $this->createApiWithRequest(
+            $this->createRequest('', 'DELETE', ['Mcp-Session-Id' => $sessionId]),
+        )->mcp();
+
+        self::assertSame(404, $secondDelete->getStatusCode());
         self::assertSame([], $captured);
     }
 

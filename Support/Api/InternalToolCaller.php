@@ -18,6 +18,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\Session;
 use Piwik\Log\LoggerInterface;
@@ -46,7 +47,8 @@ final class InternalToolCaller
 
     /**
      * `structuredContent` is not narrowed: a plugin tool that builds its own
-     * result may return anything, and narrowing would silently drop it.
+     * result may return anything, and narrowing would silently drop it. It is
+     * `null` both when the result carries none and when the tool's value is `null`.
      *
      * @param array<string, mixed> $arguments
      * @return array{
@@ -74,6 +76,11 @@ final class InternalToolCaller
                 JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY,
             );
             return $this->errorPayload('The tool requires a client capability that in-process callers cannot provide.');
+        } catch (SessionRequiredException) {
+            // The call handler leaves this to the SDK, which answers -32603; in-process there is no
+            // SDK to answer, so it becomes an error result.
+            $this->publishToolCallEvent($sessionId, $name, true, $startedAt, JsonRpcError::INTERNAL_ERROR);
+            return $this->errorPayload('Error while executing tool');
         } catch (\Throwable $e) {
             $this->publishToolCallEvent($sessionId, $name, true, $startedAt, JsonRpcError::INTERNAL_ERROR);
             throw $e;

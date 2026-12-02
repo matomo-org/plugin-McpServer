@@ -19,6 +19,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Piwik\Log\LoggerInterface;
@@ -68,9 +69,10 @@ final class ObservedCallToolHandler implements RequestHandlerInterface
 
         try {
             $result = $this->delegate->handle($request, $session);
-        } catch (MissingRequiredClientCapabilityException $e) {
-            // Rethrown for the SDK to answer: -32021 on 2026-07-28, -32603 on the handshake
-            // revisions. Logged here, since no response passes back through this decorator.
+        } catch (MissingRequiredClientCapabilityException | SessionRequiredException $e) {
+            // Rethrown for the SDK to answer: a missing capability -32021 on 2026-07-28 and -32603
+            // on the handshake revisions, a missing session -32603. Logged here, since no response
+            // passes back through this decorator.
             $this->logFailure($e->getMessage(), $rawArguments, $loggingMode, $baseContext);
             throw $e;
         }

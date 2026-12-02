@@ -130,9 +130,10 @@ class API extends \Piwik\Plugin\API
             try {
                 $response = $server->run($transport);
             } catch (McpInvalidArgumentException) {
-                // Malformed client input the SDK parses outside its handlers (e.g. modern-era
-                // `_meta.clientInfo`); re-check when bumping `mcp/sdk` that nothing else throws this.
-                // The message can quote that input, so it stays out of the log.
+                // Malformed client input the SDK parses outside its handlers (modern-era
+                // `_meta.clientInfo`, icons included). As of `mcp/sdk` 0.10 nothing else escapes
+                // `run()` with it; re-check when bumping `mcp/sdk`. The message can quote that input,
+                // so it stays out of the log.
                 $this->logger->debug('MCP request rejected as invalid params: malformed request metadata.');
 
                 return $errorFactory->create(
@@ -213,7 +214,9 @@ class API extends \Piwik\Plugin\API
      *     isError: bool
      * } Serialized MCP tool result payload. `structuredContent` is the tool's
      *   result as the MCP SDK decodes it, with empty JSON objects as `\stdClass`;
-     *   `null` for a scalar result unless the tool declares an output schema.
+     *   `null` when there is none, as for a scalar result unless the tool declares
+     *   an output schema, and for a declared `null` result. A scalar or `null`
+     *   `structuredContent` is also the JSON text of `content`.
      */
     public function callInternalTool(string $name, array $arguments = [], ?string $sessionKey = null): array
     {

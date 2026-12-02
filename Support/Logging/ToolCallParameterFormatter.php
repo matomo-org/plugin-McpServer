@@ -70,6 +70,11 @@ final class ToolCallParameterFormatter
 
     private function formatRedactedValue(mixed $value): string
     {
+        // A nested JSON object reaches the call log as `\stdClass`; it reads like an associative array.
+        if ($value instanceof \stdClass) {
+            $value = get_object_vars($value);
+        }
+
         if (is_int($value)) {
             return '<int>';
         }

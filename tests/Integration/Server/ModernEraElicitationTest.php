@@ -160,7 +160,7 @@ class ModernEraElicitationTest extends IntegrationTestCase
     {
         return McpTestHelper::postModern($server, 'tools/call', $params + [
             'name' => AskingMcpTool::NAME,
-            'arguments' => [],
+            'arguments' => new \stdClass(),
             '_meta' => [
                 RequestMeta::CLIENT_CAPABILITIES => (new ClientCapabilities(elicitation: true))->jsonSerialize(),
             ],

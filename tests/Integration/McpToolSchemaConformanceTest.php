@@ -221,8 +221,8 @@ class McpToolSchemaConformanceTest extends IntegrationTestCase
      * Decode the tools/list response body with assoc=false so the wire-level
      * distinction between JSON objects (`{}` → stdClass) and JSON arrays
      * (`[]` → array) is preserved. The standard parser path through
-     * `MessageFactory::create` uses assoc=true and collapses both to `[]`,
-     * which would hide the very bug class this test is meant to catch.
+     * `MessageFactory::create` decodes objects as arrays, collapsing `{}` and
+     * `[]`, which would hide the very bug class this test is meant to catch.
      *
      * @return list<ToolEntry>
      */

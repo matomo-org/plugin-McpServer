@@ -612,7 +612,8 @@ class McpServerFactoryTest extends TestCase
 
     /**
      * A `2026-07-28` client opens with `server/discover` instead of `initialize`. The SDK answers it
-     * ahead of any handler, so this only holds while nothing in front of the transport rejects it.
+     * through its own request handler, registered last by the builder, so this only holds while
+     * nothing in front of the transport rejects it.
      */
     public function testTransportAnswersServerDiscoverOnTheModernEra(): void
     {
@@ -635,10 +636,11 @@ class McpServerFactoryTest extends TestCase
 
     /**
      * `subscriptions/listen` is answered inside the SDK, ahead of any handler,
-     * so the server cannot decline it. With nothing subscribable to deliver, it
-     * must not hold the worker open for the SDK's default lifetime.
+     * so the server cannot decline it. Without a notification bus nothing can be
+     * delivered, and `mcp/sdk` 0.10 closes the stream right after acknowledging it,
+     * so it never holds the worker open.
      */
-    public function testSubscriptionsListenClosesAfterAtMostOneKeepAlive(): void
+    public function testSubscriptionsListenClosesRightAfterTheAcknowledgement(): void
     {
         $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
         $this->setRequestHost('analytics.example.com');
@@ -648,15 +650,9 @@ class McpServerFactoryTest extends TestCase
 
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('text/event-stream', $response->getHeaderLine('Content-Type'));
-        // The SDK checks the deadline before each quarter-second keep-alive tick. A worker
-        // paused past the 1 ms deadline before the first check sends none, so allow zero or one.
+        self::assertCount(2, $frames);
         self::assertStringContainsString('notifications/subscriptions/acknowledged', $frames[0]);
-        self::assertStringContainsString('"resultType":"complete"', $frames[count($frames) - 1]);
-        $between = array_slice($frames, 1, -1);
-        self::assertLessThanOrEqual(1, count($between));
-        foreach ($between as $frame) {
-            self::assertSame(': keep-alive', $frame);
-        }
+        self::assertStringContainsString('"resultType":"complete"', $frames[1]);
     }
 
     public function testTransportRejectsUnsupportedProtocolVersion(): void

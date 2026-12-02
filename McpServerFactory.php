@@ -44,9 +44,10 @@ use Psr\Log\NullLogger;
 final class McpServerFactory
 {
     /**
-     * Closes the SDK-served `subscriptions/listen` stream after at most one keep-alive tick: nothing
-     * is subscribable, and an open stream holds a PHP-FPM worker. Must stay above 0, which the SDK
-     * reads as "never close".
+     * Bounds the SDK-served `subscriptions/listen` stream to at most one keep-alive tick, since an
+     * open stream holds a PHP-FPM worker. Without a notification bus `mcp/sdk` 0.10 closes the stream
+     * right after acknowledging it, so this only takes effect should a bus ever be configured. Must
+     * stay above 0, which the SDK reads as "never close".
      */
     private const SUBSCRIPTION_LIFETIME_SECONDS = 0.001;
 
