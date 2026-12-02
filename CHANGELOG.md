@@ -11,6 +11,7 @@
 - JSON-RPC batch requests are no longer supported: a batch is refused with HTTP 400 and `-32600` on every protocol revision.
 - A `tools/call` whose `arguments` is a JSON array, empty or not, is refused with `-32602` (HTTP 400 on `2026-07-28`, HTTP 200 within a session on session-based revisions). Send an object, or omit `arguments`.
 - A `DELETE` for an unknown or already ended session returns HTTP 404 instead of 200.
+- Plugin-facing change for tools contributed through `McpServer.addTools`: a nested JSON object in the arguments now reaches `execute()` as `\stdClass` when the parameter has no type or is typed `mixed`, `object` or `\stdClass`. Only a parameter typed `array` or `iterable`, or a union of those, still receives arrays at every level, so type such parameters `array` to keep receiving arrays. An `object` property in the tool's input schema now accepts `{}` and still refuses `[]`. `API::callInternalTool()` passes its arguments to the tool as given, so nested PHP arrays from in-process callers stay arrays.
 - Upgrade note: sessions opened before the upgrade are answered with HTTP 404 like an unknown session, so session-based clients must initialize again. The stale rows expire with the configured session lifetime.
 
 ### 6.1.0

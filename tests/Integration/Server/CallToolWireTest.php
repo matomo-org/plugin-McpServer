@@ -262,6 +262,30 @@ class CallToolWireTest extends IntegrationTestCase
     }
 
     /**
+     * A contributed tool gets the SDK's decoding of nested JSON objects: a parameter typed `array`
+     * receives arrays at every level, one without a type, or typed `mixed`, receives `\stdClass`.
+     *
+     * @dataProvider provideEras
+     */
+    public function testContributedToolUntypedParameterReceivesNestedObjectsAsStdClass(string $era): void
+    {
+        $nested = (object) ['period' => (object) ['from' => 'day']];
+
+        $result = $this->callTool(
+            $era,
+            'decoding_tool',
+            ['loose' => $nested, 'typed' => $nested],
+            [$this->decodingTool()],
+        );
+
+        self::assertFalse($result['isError'] ?? false);
+        self::assertSame(
+            '{"loose":"stdClass","loosePeriod":"stdClass","typed":{"period":{"from":"day"}}}',
+            self::text($result),
+        );
+    }
+
+    /**
      * The same value at a relocation source and at its target inside `apiParameters` is one value,
      * an empty JSON object included, so the call is dispatched rather than reported as a conflict.
      *
@@ -777,6 +801,48 @@ class CallToolWireTest extends IntegrationTestCase
             public function execute(?array $filters = null): string
             {
                 return (string) json_encode(['filters' => $filters]);
+            }
+        };
+    }
+
+    private function decodingTool(): McpTool
+    {
+        return new class () extends McpTool {
+            protected function init(): void
+            {
+                $this->name = 'decoding_tool';
+                $this->description = 'Test-only contributed tool reporting how its arguments arrive.';
+                $this->annotations = new McpToolAnnotations(
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                    idempotentHint: true,
+                    openWorldHint: false,
+                );
+                $this->inputSchema = [
+                    'type' => 'object',
+                    'properties' => [
+                        'loose' => ['type' => 'object'],
+                        'typed' => ['type' => 'object'],
+                    ],
+                ];
+            }
+
+            /**
+             * @param array<string, mixed>|null $typed
+             */
+            public function execute(mixed $loose = null, ?array $typed = null): string
+            {
+                $loosePeriod = match (true) {
+                    $loose instanceof \stdClass => $loose->period ?? null,
+                    is_array($loose) => $loose['period'] ?? null,
+                    default => null,
+                };
+
+                return (string) json_encode([
+                    'loose' => get_debug_type($loose),
+                    'loosePeriod' => get_debug_type($loosePeriod),
+                    'typed' => $typed,
+                ]);
             }
         };
     }

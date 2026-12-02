@@ -379,6 +379,41 @@ class InternalToolApiTest extends IntegrationTestCase
         self::assertSame('(null)', $result['content'][0]['text'] ?? null);
     }
 
+    /**
+     * In-process arguments reach the tool as the caller passed them: a nested PHP array stays an
+     * array, also for a parameter without the `array` type, which receives `\stdClass` over the wire.
+     */
+    public function testCallInternalToolPassesNestedArraysToAnUntypedParameterAsGiven(): void
+    {
+        $tool = new class () extends McpTool {
+            protected function init(): void
+            {
+                $this->name = 'matomo_decoding_tool';
+                $this->description = 'Test-only tool reporting how its argument arrives.';
+                $this->annotations = new McpToolAnnotations(
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                    idempotentHint: true,
+                    openWorldHint: false,
+                );
+                $this->inputSchema = [
+                    'type' => 'object',
+                    'properties' => ['loose' => ['type' => 'object']],
+                ];
+            }
+
+            public function execute(mixed $loose = null): string
+            {
+                return get_debug_type($loose);
+            }
+        };
+
+        $result = $this->callContributedTool($tool, ['loose' => ['period' => ['from' => 'day']]]);
+
+        self::assertFalse($result['isError']);
+        self::assertSame('array', $result['content'][0]['text'] ?? null);
+    }
+
     public function testCallInternalToolReturnsIsErrorWhenToolNeedsASession(): void
     {
         // The handler chain lets this exception through for the SDK to answer -32603; an
