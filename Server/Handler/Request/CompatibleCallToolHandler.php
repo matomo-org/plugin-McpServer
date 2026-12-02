@@ -51,11 +51,9 @@ use Piwik\Plugins\McpServer\Support\Normalization\ToolIntakeProfiles;
  *   to one canonical form, so equivalent selectors and known key aliases converge. It runs ahead
  *   of validation and the canonical result is what gets validated and dispatched, so a recovery
  *   cannot skip a schema constraint. A recovery is silent; only a contradiction is reported.
- * - objectFieldsAsArrays(): the SDK decodes `arguments` with nested JSON objects kept as
- *   `\stdClass`, while the intake engine reads and writes a parameter object as a PHP array. The
- *   object fields a tool's intake profile registers are therefore folded to arrays before
- *   normalization, so `{}` and `[]` both reach the engine as `[]` and are dispatched as `[]`. A
- *   tool with no profile keeps the SDK's decoding.
+ * - objectFieldsAsArrays(): the SDK keeps nested JSON objects as `\stdClass`, while the intake
+ *   engine reads and compares arrays, so the locations a tool's intake profile registers are
+ *   folded to arrays first. A tool with no profile keeps the SDK's decoding.
  * - normalizeArgumentsForValidation(): after that fold an empty parameter object is `[]`, which
  *   the `SchemaValidator` reads as a JSON array and an `object`-typed field rejects. Substituting
  *   `{}` for validation is what lets a spec-correct client send `{}`, not only a tolerance for the
@@ -239,10 +237,8 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
     }
 
     /**
-     * Folds the object fields the profile registers from the SDK's `\stdClass` to arrays, the form
-     * the intake engine handles. Every nested object inside such a field is folded too, as the
-     * SDK's `ReferenceHandler` does for an `array` parameter on dispatch. The SDK's own folding
-     * helper is internal to it, hence the local one.
+     * Nested objects are folded too, as the SDK's `ReferenceHandler` does for an `array` parameter;
+     * its helper is internal to the SDK.
      *
      * @param array<string, mixed> $arguments
      *
@@ -250,7 +246,13 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
      */
     private static function objectFieldsAsArrays(ToolIntakeProfile $profile, array $arguments): array
     {
-        $fields = $profile->objectFields;
+        $fields = [
+            ...$profile->objectFields,
+            ...array_keys($profile->keyAliases),
+            ...array_values($profile->keyAliases),
+            ...array_keys($profile->relocations),
+            ...array_values($profile->lifts),
+        ];
         if ($profile->parameterContainer !== null) {
             $fields[] = $profile->parameterContainer;
         }

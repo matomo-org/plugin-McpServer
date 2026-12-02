@@ -262,6 +262,66 @@ class CallToolWireTest extends IntegrationTestCase
     }
 
     /**
+     * The same value at a relocation source and at its target inside `apiParameters` is one value,
+     * an empty JSON object included, so the call is dispatched rather than reported as a conflict.
+     *
+     * @dataProvider provideEras
+     */
+    public function testSameObjectAtRelocationSourceAndTargetIsDispatched(string $era): void
+    {
+        $this->callReportProcessed($era, [
+            'expanded' => new \stdClass(),
+            'apiParameters' => (object) ['expanded' => new \stdClass()],
+        ]);
+
+        self::assertSame(['expanded' => []], $this->capturedValue('apiParameters'));
+    }
+
+    /**
+     * The same JSON object nested in `apiParameters` and at its lift target agrees, so the lifted
+     * value reaches the schema, which rejects a non-string `segment` as invalid params rather than
+     * as a conflict between the two locations.
+     *
+     * @dataProvider provideEras
+     */
+    public function testSameObjectAtLiftSourceAndTargetReachesSchemaValidation(string $era): void
+    {
+        $error = $this->callToolExpectingError(
+            $era,
+            ReportProcessed::TOOL_NAME,
+            self::reportArguments([
+                'segment' => new \stdClass(),
+                'apiParameters' => (object) ['segment' => new \stdClass()],
+            ]),
+            $this->builtInTools(),
+        );
+
+        self::assertSame(self::errorStatus($era), $error['status']);
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $error['code']);
+        self::assertNull($this->captured);
+    }
+
+    /**
+     * An alias and its canonical key holding the same JSON object agree, so the value reaches the
+     * schema, which rejects it as invalid params rather than as a conflict between the two.
+     *
+     * @dataProvider provideEras
+     */
+    public function testSameObjectAtAliasAndCanonicalKeyReachesSchemaValidation(string $era): void
+    {
+        $error = $this->callToolExpectingError(
+            $era,
+            ReportProcessed::TOOL_NAME,
+            self::reportArguments(['filterLimit' => new \stdClass(), 'filter_limit' => new \stdClass()]),
+            $this->builtInTools(),
+        );
+
+        self::assertSame(self::errorStatus($era), $error['status']);
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $error['code']);
+        self::assertNull($this->captured);
+    }
+
+    /**
      * A value the tool's parameter type cannot take is invalid params, as the SDK answers it.
      *
      * @dataProvider provideEras
