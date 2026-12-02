@@ -15,12 +15,13 @@ use Matomo\Dependencies\McpServer\Mcp\Capability\Registry;
 use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandler;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Icon;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ServerCapabilities;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ToolAnnotations;
 use Matomo\Dependencies\McpServer\Mcp\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Builder;
+use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\ListToolsHandler;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionStoreInterface;
-use Matomo\Dependencies\McpServer\Mcp\Server\Transport\Http\Middleware\ProtocolVersionMiddleware;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
 use Piwik\Config;
@@ -31,6 +32,7 @@ use Piwik\Plugins\McpServer\Contracts\McpToolAnnotations;
 use Piwik\Plugins\McpServer\Contracts\McpToolIcon;
 use Piwik\Plugins\McpServer\Server\Handler\Request\CompatibleCallToolHandler;
 use Piwik\Plugins\McpServer\Server\Handler\Request\ObservedCallToolHandler;
+use Piwik\Plugins\McpServer\Server\Handler\Request\PublishedListToolsHandler;
 use Piwik\Plugins\McpServer\Server\InternalAccess;
 use Piwik\Plugins\McpServer\Server\ServerEventBridge;
 use Piwik\Plugins\McpServer\Server\Transport\MatomoHostValidationMiddleware;
@@ -41,6 +43,15 @@ use Psr\Log\NullLogger;
 
 final class McpServerFactory
 {
+    /**
+     * Closes the SDK-served `subscriptions/listen` stream after at most one keep-alive tick: nothing
+     * is subscribable, and an open stream holds a PHP-FPM worker. Must stay above 0, which the SDK
+     * reads as "never close".
+     */
+    private const SUBSCRIPTION_LIFETIME_SECONDS = 0.001;
+
+    private const TOOL_LIST_PAGE_SIZE = 50;
+
     private const DEFAULT_TOOL_CALL_LOG_LEVEL = 'DEBUG';
     /** @var array<int, string> */
     private const VALID_TOOL_CALL_LOG_LEVELS = ['ERROR', 'WARN', 'WARNING', 'INFO', 'DEBUG', 'VERBOSE'];
@@ -127,6 +138,8 @@ final class McpServerFactory
             ->setRegistry($registry)
             ->setSession($this->sessionStore)
             ->setContainer($this->container)
+            ->setSubscriptionLifetime(self::SUBSCRIPTION_LIFETIME_SECONDS)
+            ->setPaginationLimit(self::TOOL_LIST_PAGE_SIZE)
             ->setCapabilities(new ServerCapabilities(
                 tools: true,
                 // Use null to avoid advertising listChanged capabilities we don't implement.
@@ -149,6 +162,10 @@ final class McpServerFactory
                 continue;
             }
 
+            if (!$this->isRegistrable($tool)) {
+                continue;
+            }
+
             $this->registerTool($builder, $tool);
             $toolClasses[$tool->getName()] = $tool::class;
         }
@@ -157,6 +174,7 @@ final class McpServerFactory
             $registry,
             new ReferenceHandler($this->container),
             toolClasses: $toolClasses,
+            logger: $this->logger,
         );
 
         $activeCallToolHandler = $callToolHandler;
@@ -170,6 +188,11 @@ final class McpServerFactory
             );
         }
         $builder->addRequestHandler($activeCallToolHandler);
+        // Listings are published by this decorator; tool calls by the event seam below.
+        $builder->addRequestHandler(new PublishedListToolsHandler(
+            new ListToolsHandler($registry, self::TOOL_LIST_PAGE_SIZE),
+            $this->logger,
+        ));
 
         // Observability seam: publish each completed request and received notification as a
         // neutral McpServerEvent so other plugins can observe MCP usage without depending on the SDK.
@@ -183,6 +206,35 @@ final class McpServerFactory
             'registry' => $registry,
             'callToolHandler' => $activeCallToolHandler,
         ];
+    }
+
+    /**
+     * The SDK validates schemas only when the registry loads, where one it rejects fails every tool,
+     * so such a tool is logged and skipped. Its schema is not rewritten to pass: calls would then
+     * run without the constraints it declares.
+     */
+    private function isRegistrable(McpTool $tool): bool
+    {
+        try {
+            new Tool(
+                $tool->getName(),
+                $tool->getTitle(),
+                $tool->getInputSchema(),
+                $tool->getDescription(),
+                null,
+                outputSchema: $tool->getOutputSchema(),
+            );
+        } catch (\InvalidArgumentException $e) {
+            $this->logger->error('MCP tool {tool_name} ({tool_class}) was not registered: {message}', [
+                'tool_name' => $tool->getName(),
+                'tool_class' => $tool::class,
+                'message' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+
+        return true;
     }
 
     private function registerTool(Builder $builder, McpTool $tool): void
@@ -309,9 +361,13 @@ final class McpServerFactory
      * 403s every real deployment. We replace its raw-`Host` DNS-rebinding check
      * with {@see MatomoHostValidationMiddleware} — which validates the
      * proxy-aware host, and a supplied `Origin`, against the deployment's own
-     * trusted hostnames — and keep the protocol-version middleware. Passing an
-     * explicit list is what disables the SDK defaults; see
-     * {@see StreamableHttpTransport::defaultMiddleware()}.
+     * trusted hostnames. Passing an explicit list is what disables the SDK
+     * defaults; see {@see StreamableHttpTransport::defaultMiddleware()}.
+     *
+     * Middleware here runs before the protocol era is known, so it must hold for
+     * both eras. `ProtocolVersionMiddleware` only knows the handshake versions
+     * and would reject every `2026-07-28` request; the transport already applies
+     * it to handshake traffic ({@see StreamableHttpTransport::handshakeMiddleware()}).
      *
      * We deliberately drop the SDK's `CorsMiddleware`: browser/CORS access to
      * MCP is unsupported (see {@see MatomoHostValidationMiddleware}), and Matomo
@@ -341,7 +397,6 @@ final class McpServerFactory
     {
         $middleware = [
             new MatomoHostValidationMiddleware(self::resolveAllowedOriginHosts()),
-            new ProtocolVersionMiddleware(),
         ];
 
         return new StreamableHttpTransport($request, middleware: $middleware);

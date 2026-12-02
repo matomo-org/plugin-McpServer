@@ -11,29 +11,41 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\tests\Integration\Server;
 
+use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
+use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\MessageInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\InitializedNotification;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListToolsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\PingRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
+use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Piwik\Config;
 use Piwik\Log\LoggerInterface;
 use Piwik\Piwik;
 use Piwik\Plugins\McpServer\Contracts\Events\McpInitializedEvent;
 use Piwik\Plugins\McpServer\Contracts\Events\McpInitializeEvent;
 use Piwik\Plugins\McpServer\Contracts\Events\McpServerEvent;
+use Piwik\Plugins\McpServer\Contracts\Events\McpToolCallEvent;
+use Piwik\Plugins\McpServer\Contracts\Events\McpToolInputRequiredEvent;
 use Piwik\Plugins\McpServer\Contracts\Events\McpToolsListEvent;
+use Piwik\Plugins\McpServer\Contracts\McpTool;
+use Piwik\Plugins\McpServer\Contracts\McpToolAnnotations;
 use Piwik\Plugins\McpServer\McpServerFactory;
 use Piwik\Plugins\McpServer\Support\Logging\ToolCallParameterFormatter;
 use Piwik\Plugins\McpServer\tests\Framework\FixedMcpToolsProvider;
 use Piwik\Plugins\McpServer\tests\Framework\McpTestHelper;
+use Piwik\Plugins\McpServer\tests\Framework\StubMcpTool;
 use Piwik\Tests\Framework\TestCase\IntegrationTestCase;
 use Psr\Container\ContainerInterface;
 
 /**
- * Verifies that {@see McpServerFactory} registers the {@see ServerEventBridge} as the bundled
- * server's PSR-14 event dispatcher, so that driving real JSON-RPC requests through the server
- * re-publishes them on the `McpServer.serverEvent` Matomo event.
+ * End to end: real JSON-RPC traffic in both protocol eras reaches `McpServer.serverEvent`.
  *
  * @group McpServer
  * @group Plugins
@@ -113,6 +125,31 @@ class ServerEventBridgeRegistrationTest extends IntegrationTestCase
         self::assertSame($sessionId, $event->sessionId);
     }
 
+    /**
+     * The list decorator publishes a failed listing and the bridge skips the SDK's error event
+     * for it, so a client error still yields exactly one event.
+     */
+    public function testFailedListToolsRequestPublishesOneGenericEvent(): void
+    {
+        $server = $this->buildServer();
+        $sessionId = McpTestHelper::initializeSession($server);
+        $this->captured = [];
+        $request = (new ListToolsRequest('not-a-cursor'))->withId('list-bad-cursor-1');
+
+        $response = McpTestHelper::postJson(
+            $server,
+            json_encode($request, JSON_THROW_ON_ERROR),
+            ['Mcp-Session-Id' => $sessionId],
+        );
+        McpTestHelper::decodeError($response);
+
+        // Every event is a McpServerEvent, so this also asserts nothing else was published.
+        $event = $this->onlyCaptured(McpServerEvent::class);
+        self::assertSame(McpServerEvent::class, $event::class);
+        self::assertSame(ListToolsRequest::getMethod(), $event->method);
+        self::assertSame($sessionId, $event->sessionId);
+    }
+
     public function testOtherHandledRequestPublishesGenericEvent(): void
     {
         $server = $this->buildServer();
@@ -137,20 +174,278 @@ class ServerEventBridgeRegistrationTest extends IntegrationTestCase
     }
 
     /**
+     * A modern-era tool call is published once, with the client identity instead of a session id.
+     */
+    public function testModernEraToolCallPublishesToolCallEvent(): void
+    {
+        $server = $this->buildServer([new StubMcpTool('demo_tool')]);
+
+        $response = McpTestHelper::postModern(
+            $server,
+            'tools/call',
+            ['name' => 'demo_tool', 'arguments' => ['value' => 'x']],
+            'modern-call-1',
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertCount(1, $this->captured);
+
+        $event = $this->onlyCaptured(McpToolCallEvent::class);
+        self::assertSame('demo_tool', $event->toolName);
+        self::assertFalse($event->isError);
+        // No handshake means no session to report; the client re-declares itself per request.
+        self::assertNull($event->sessionId);
+        self::assertSame('http', $event->transport);
+        self::assertSame('test-client', $event->clientName);
+        self::assertSame('1.0.0', $event->clientVersion);
+    }
+
+    /**
+     * A result that cannot be encoded as JSON is an internal error for both the client and the
+     * event, not a success the SDK then fails to send.
+     *
+     * @dataProvider provideResultsThatCannotBeEncoded
+     *
+     * @param array<string, mixed>|null $meta
+     */
+    public function testModernEraResultThatCannotBeEncodedPublishesWhatTheClientReceived(
+        string $text,
+        ?array $meta,
+    ): void {
+        $built = new CallToolResult([new TextContent($text)], meta: $meta);
+        $server = $this->buildServer([$this->resultTool('encoding_tool', $built)]);
+
+        $response = McpTestHelper::postModern(
+            $server,
+            'tools/call',
+            ['name' => 'encoding_tool', 'arguments' => []],
+            'modern-encoding-1',
+        );
+
+        $event = $this->onlyCaptured(McpToolCallEvent::class);
+        self::assertTrue($event->isError);
+        self::assertSame(JsonRpcError::INTERNAL_ERROR, $event->errorCode);
+        self::assertSame(JsonRpcError::INTERNAL_ERROR, McpTestHelper::decodeError($response)->code);
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, mixed>|null}>
+     */
+    public static function provideResultsThatCannotBeEncoded(): iterable
+    {
+        // Plain values only: PHPUnit runs providers before the plugin registers the scoped SDK
+        // autoloader, so the result is built in the test rather than here.
+        yield 'invalid UTF-8 in text content' => ["caf\xE9", null];
+        yield 'invalid UTF-8 in _meta' => ['ok', ['note' => "caf\xE9"]];
+    }
+
+    /**
+     * A modern-era call that needs input the client declared it can give answers with the ask,
+     * and the client retries with the answer as a new request.
+     */
+    public function testModernEraAskForInputPublishesInputRequired(): void
+    {
+        $server = $this->buildServer([$this->askingTool('asking_tool')]);
+
+        $response = McpTestHelper::postModern(
+            $server,
+            'tools/call',
+            [
+                'name' => 'asking_tool',
+                'arguments' => [],
+                '_meta' => [RequestMeta::CLIENT_CAPABILITIES => (new ClientCapabilities(roots: true))->jsonSerialize()],
+            ],
+            'modern-ask-1',
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        $event = $this->onlyCaptured(McpToolInputRequiredEvent::class);
+        self::assertSame('asking_tool', $event->toolName);
+        self::assertSame([], array_filter(
+            $this->captured,
+            static fn (McpServerEvent $event): bool => $event instanceof McpToolCallEvent,
+        ));
+    }
+
+    /**
+     * The SDK replaces an ask the client did not declare it can answer with `-32021` after the
+     * handler returned; the event reports that, not the ask.
+     */
+    public function testModernEraAskTheClientCannotAnswerPublishesTheRefusal(): void
+    {
+        $server = $this->buildServer([$this->askingTool('asking_tool')]);
+
+        $response = McpTestHelper::postModern(
+            $server,
+            'tools/call',
+            ['name' => 'asking_tool', 'arguments' => []],
+            'modern-ask-2',
+        );
+
+        self::assertSame(400, $response->getStatusCode());
+        $event = $this->onlyCaptured(McpToolCallEvent::class);
+        self::assertTrue($event->isError);
+        self::assertSame(JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY, $event->errorCode);
+    }
+
+    /**
+     * The modern era answers this exception with `-32021`, not the internal error a handler would
+     * guess from the throw.
+     */
+    public function testModernEraMissingCapabilityExceptionPublishesTheCodeTheClientReceived(): void
+    {
+        $server = $this->buildServer([$this->askingTool('needy_tool', throwMissingCapability: true)]);
+
+        $response = McpTestHelper::postModern(
+            $server,
+            'tools/call',
+            ['name' => 'needy_tool', 'arguments' => []],
+            'modern-needy-1',
+        );
+
+        self::assertSame(400, $response->getStatusCode());
+        $event = $this->onlyCaptured(McpToolCallEvent::class);
+        self::assertTrue($event->isError);
+        self::assertSame(JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY, $event->errorCode);
+    }
+
+    /**
+     * On a handshake-era session the SDK collects the input within the call, which publishes once.
+     * The test client declares no roots capability, so the SDK refuses the ask.
+     */
+    public function testHandshakeEraAskTheClientCannotAnswerPublishesTheRefusalOnce(): void
+    {
+        $server = $this->buildServer([$this->askingTool('asking_tool')]);
+        $sessionId = McpTestHelper::initializeSession($server);
+        $this->captured = [];
+
+        $response = McpTestHelper::postJson(
+            $server,
+            McpTestHelper::makeCallToolRequest('asking_tool', [], 'ask-handshake-1'),
+            ['Mcp-Session-Id' => $sessionId],
+        );
+        McpTestHelper::decodeError($response);
+
+        self::assertCount(1, $this->captured);
+        $event = $this->onlyCaptured(McpToolCallEvent::class);
+        self::assertSame($sessionId, $event->sessionId);
+        self::assertTrue($event->isError);
+        self::assertSame(JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY, $event->errorCode);
+    }
+
+    public function testModernEraListToolsPublishesToolNames(): void
+    {
+        $server = $this->buildServer([new StubMcpTool('demo_tool')]);
+
+        $response = McpTestHelper::postModern($server, 'tools/list', [], 'modern-list-1');
+
+        self::assertSame(200, $response->getStatusCode());
+
+        $event = $this->onlyCaptured(McpToolsListEvent::class);
+        self::assertSame(['demo_tool'], $event->toolNames);
+        self::assertNull($event->sessionId);
+    }
+
+    /**
+     * The SDK dispatches its events for modern-era requests too, but the session it hands them is
+     * a throwaway whose id must not reach subscribers.
+     */
+    public function testModernEraOtherRequestPublishesGenericEventWithoutSessionId(): void
+    {
+        $server = $this->buildServer();
+
+        McpTestHelper::postModern($server, 'resources/list', [], 'modern-resources-1');
+
+        self::assertCount(1, $this->captured);
+        self::assertSame(McpServerEvent::class, $this->captured[0]::class);
+        self::assertSame('resources/list', $this->captured[0]->method);
+        self::assertNull($this->captured[0]->sessionId);
+    }
+
+    /**
      * Build a server with an empty tool set so the wiring is exercised without depending on the
      * shipped tools; the fixed tools provider bypasses container resolution.
+     *
+     * @param list<\Piwik\Plugins\McpServer\Contracts\McpTool> $tools
      */
-    private function buildServer(): Server
+    private function buildServer(array $tools = []): Server
     {
         $factory = new McpServerFactory(
             $this->createMock(LoggerInterface::class),
             new InMemorySessionStore(),
             $this->createMock(ContainerInterface::class),
             new ToolCallParameterFormatter(),
-            new FixedMcpToolsProvider([]),
+            new FixedMcpToolsProvider($tools),
         );
 
         return $factory->createServer();
+    }
+
+    /**
+     * A tool contributed the way a plugin could, through the SDK types this plugin's own tools
+     * never use: it asks for the client's roots, or fails for lacking that capability.
+     */
+    private function askingTool(string $name, bool $throwMissingCapability = false): McpTool
+    {
+        return new class ($name, $throwMissingCapability) extends McpTool {
+            public function __construct(private string $toolName, private bool $throwMissingCapability)
+            {
+                parent::__construct();
+            }
+
+            protected function init(): void
+            {
+                $this->name = $this->toolName;
+                $this->description = 'Test-only MCP tool that asks the client for input.';
+                $this->annotations = new McpToolAnnotations(
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                    idempotentHint: true,
+                    openWorldHint: false,
+                );
+                $this->inputSchema = ['type' => 'object', 'properties' => new \stdClass()];
+            }
+
+            public function execute(): InputRequiredResult
+            {
+                if ($this->throwMissingCapability) {
+                    throw new MissingRequiredClientCapabilityException(new ClientCapabilities(roots: true));
+                }
+
+                return new InputRequiredResult(['roots' => new ListRootsRequest()]);
+            }
+        };
+    }
+
+    /**
+     * A tool contributed the way a plugin could, building its own SDK result.
+     */
+    private function resultTool(string $name, CallToolResult $result): McpTool
+    {
+        return new class ($name, $result) extends McpTool {
+            public function __construct(private string $toolName, private CallToolResult $result)
+            {
+                parent::__construct();
+            }
+
+            protected function init(): void
+            {
+                $this->name = $this->toolName;
+                $this->description = 'Test-only MCP tool that returns a prepared result.';
+                $this->annotations = new McpToolAnnotations(
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                    idempotentHint: true,
+                    openWorldHint: false,
+                );
+                $this->inputSchema = ['type' => 'object', 'properties' => new \stdClass()];
+            }
+
+            public function execute(): CallToolResult
+            {
+                return $this->result;
+            }
+        };
     }
 
     /**

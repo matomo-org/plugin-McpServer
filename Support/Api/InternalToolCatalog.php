@@ -11,19 +11,16 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\Support\Api;
 
-use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Piwik\Plugins\McpServer\Server\InternalAccess;
 
 /**
  * Translate the SDK-shaped registry of MCP tools into a flat, framework-only
  * array shape suitable for cross-plugin consumption via the Matomo API layer.
  *
- * No SDK types leak across the boundary - callers see plain arrays. The
- * inputSchema and outputSchema arrays may themselves contain `stdClass`
- * placeholders where a tool used `new \stdClass()` to force JSON `{}` for
- * an "any value" schema fragment; preserving those is intentional so that
- * a consumer re-encoding the catalogue to JSON for an external MCP client
- * keeps the spec-valid `{}` instead of accidentally emitting `[]`.
+ * No SDK types leak across the boundary - callers see plain arrays. Empty
+ * schemas and sub-schemas stay `stdClass`, as the SDK normalizes them, so a
+ * consumer re-encoding the catalogue to JSON keeps the spec-valid `{}`
+ * instead of `[]`.
  *
  * Behavioural hints are passed through as `?bool` rather than coerced to a
  * default: `null` means the tool did not declare that hint, and consumers
@@ -39,7 +36,7 @@ final class InternalToolCatalog
      *     title: string|null,
      *     description: string,
      *     inputSchema: array<string, mixed>,
-     *     outputSchema: array<string, mixed>|null,
+     *     outputSchema: array<string, mixed>|\stdClass|null,
      *     readOnly: bool|null,
      *     destructive: bool|null,
      *     idempotent: bool|null,
@@ -50,17 +47,14 @@ final class InternalToolCatalog
     {
         $entries = [];
         foreach ($access->registry->getTools()->references as $reference) {
-            if (!$reference instanceof Tool) {
-                continue;
-            }
-
             $annotations = $reference->annotations;
             $entries[] = [
                 'name' => $reference->name,
                 'title' => $reference->title,
                 'description' => $reference->description ?? '',
                 'inputSchema' => $reference->inputSchema,
-                'outputSchema' => $reference->outputSchema,
+                // An empty schema constrains nothing; `[]` would re-encode to a JSON array.
+                'outputSchema' => $reference->outputSchema === [] ? new \stdClass() : $reference->outputSchema,
                 'readOnly' => $annotations?->readOnlyHint,
                 'destructive' => $annotations?->destructiveHint,
                 'idempotent' => $annotations?->idempotentHint,

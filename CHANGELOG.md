@@ -1,5 +1,15 @@
 ## Changelog
 
+### 6.1.0
+
+- Updated `mcp/sdk` to 0.9.
+- Added support for MCP protocol revision `2026-07-28`, which declares the protocol per request instead of through an `initialize` handshake. The same endpoint keeps serving session-based clients. `subscriptions/listen` requests are closed after one keep-alive instead of holding a PHP worker for 30 seconds.
+- `McpServer.serverEvent` now also reports tool calls and tool listings on `2026-07-28`. These events carry no session id; tool events identify the client instead. Added optional `transport`, `clientName`, `clientVersion` and `protocolVersion` to `McpToolsListEvent`, `protocolVersion` to `McpToolCallEvent`, and a new `McpToolInputRequiredEvent`. Traffic the SDK answers without dispatching (such as `server/discover`, `subscriptions/listen` and notifications) is not observable; see `McpServerEvent`.
+- A tool registered through `McpServer.addTools` with an invalid input schema is now logged and left out, instead of failing every MCP request with HTTP 500.
+- Changed error responses: an unsupported `MCP-Protocol-Version` header returns `-32022` (was `-32602`) and lists the accepted versions in `data`; an unknown tool returns `-32602` on `2026-07-28` and through `API::callInternalTool()` (session-based revisions keep `-32601`); a tool result that cannot be JSON-encoded returns `-32603` instead of an empty HTTP 202.
+- Changed `structuredContent` to follow the SDK: it is `null` when a tool returns MCP `Content` objects, and on session-based revisions when a returned object encodes as a JSON list. `API::callInternalTool()` keeps a scalar result as `structuredContent` when the tool declares an output schema.
+- Upgrade note: during a mixed 6.0.x/6.1.0 rollout, a session-based client's answer to an input request sent by a 6.0.x worker is dropped if it reaches a 6.1.0 worker. Only third-party tools that ask for input are affected.
+
 ### 6.0.1
 
 - Added OAuth 2.0 Protected Resource Metadata (RFC 9728) for the MCP endpoint, served at `index.php?module=McpServer&action=protectedResourceMetadata`. While the Matomo `OAuth2` plugin is activated, the endpoint's `401` challenge now advertises it as `WWW-Authenticate: Bearer realm="mcp", resource_metadata="<metadata URL>"`, so MCP clients can discover Matomo's OAuth2 authorization server automatically without web server rewrite rules. Without the `OAuth2` plugin the challenge is unchanged and the metadata URL answers `404`.

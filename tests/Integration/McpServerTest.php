@@ -83,6 +83,18 @@ class McpServerTest extends IntegrationTestCase
         self::assertSame('Tool not found: "missing_tool".', $message->message);
     }
 
+    public function testUnknownToolOnTheModernRevision(): void
+    {
+        $server = McpTestHelper::buildServer();
+        $params = ['name' => 'missing_tool', 'arguments' => new \stdClass()];
+
+        $response = McpTestHelper::postModern($server, 'tools/call', $params, 'missing-modern');
+        $message = McpTestHelper::decodeError($response);
+
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $message->code);
+        self::assertSame('Tool not found: "missing_tool".', $message->message);
+    }
+
     public function testInvalidJson(): void
     {
         $server = McpTestHelper::buildServer();

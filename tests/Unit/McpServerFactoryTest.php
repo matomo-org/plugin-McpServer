@@ -14,6 +14,7 @@ namespace Piwik\Plugins\McpServer\tests\Unit;
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
@@ -25,6 +26,7 @@ use Piwik\Plugins\McpServer\McpServerFactory;
 use Piwik\Plugins\McpServer\Support\Logging\ToolCallParameterFormatter;
 use Piwik\Plugins\McpServer\tests\Framework\FixedMcpToolsProvider;
 use Piwik\Plugins\McpServer\tests\Framework\McpTestHelper;
+use Piwik\Plugins\McpServer\tests\Framework\StubMcpTool;
 use Psr\Container\ContainerInterface;
 
 /**
@@ -107,6 +109,109 @@ class McpServerFactoryTest extends TestCase
         self::assertNull($capabilities->promptsListChanged);
         self::assertFalse($capabilities->logging);
         self::assertFalse($capabilities->completions);
+    }
+
+    /**
+     * The SDK rejects some schemas when the registry loads, which would fail every tool. A
+     * contributed tool whose schema it rejects is left out and logged, and the other tools are
+     * served.
+     *
+     * @dataProvider provideInputSchemasTheSdkRejects
+     *
+     * @param array<string, mixed> $inputSchema
+     */
+    public function testToolWithASchemaTheSdkRejectsIsLeftOutAndLogged(array $inputSchema): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())
+            ->method('error')
+            ->with(
+                self::stringContains('was not registered'),
+                self::callback(static fn (array $context): bool => $context['tool_name'] === 'broken_tool'
+                    && $context['tool_class'] === StubMcpTool::class),
+            );
+
+        $factory = new McpServerFactory(
+            $logger,
+            new InMemorySessionStore(),
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([
+                new StubMcpTool('broken_tool', $inputSchema),
+                new StubMcpTool('working_tool'),
+            ]),
+        );
+
+        $toolNames = array_map(
+            static fn (Tool $tool): string => $tool->name,
+            array_values($factory->createInternalAccess()->registry->getTools()->references),
+        );
+
+        self::assertSame(['working_tool'], $toolNames);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function provideInputSchemasTheSdkRejects(): iterable
+    {
+        yield 'not an object schema' => [['type' => 'array']];
+        // 6.0 listed these but rejected every call; served without the member, calls would skip
+        // the constraints the tool declares.
+        yield 'scalar properties' => [['type' => 'object', 'properties' => 'value', 'additionalProperties' => false]];
+        yield 'scalar required' => [
+            ['type' => 'object', 'properties' => ['value' => ['type' => 'string']], 'required' => 'value'],
+        ];
+        // 6.0 honoured no `x-mcp-header`; the SDK now refuses a tool carrying an invalid one.
+        yield 'invalid x-mcp-header' => [
+            [
+                'type' => 'object',
+                'properties' => [
+                    'region' => ['type' => 'string', 'x-mcp-header' => 'Region'],
+                    'limit' => ['type' => 'number', 'x-mcp-header' => 'Limit'],
+                ],
+            ],
+        ];
+    }
+
+    public function testToolWithEmptyPropertiesIsServedWithAnObject(): void
+    {
+        $factory = new McpServerFactory(
+            $this->createMock(LoggerInterface::class),
+            new InMemorySessionStore(),
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([new StubMcpTool('empty_tool', ['type' => 'object', 'properties' => []])]),
+        );
+
+        $tools = array_values($factory->createInternalAccess()->registry->getTools()->references);
+
+        self::assertCount(1, $tools);
+        self::assertSame('{"type":"object","properties":{}}', json_encode($tools[0]->inputSchema));
+    }
+
+    public function testToolWithValidMcpHeaderAnnotationsIsServedUnchanged(): void
+    {
+        $inputSchema = [
+            'type' => 'object',
+            'properties' => ['region' => ['type' => 'string', 'x-mcp-header' => 'Region']],
+        ];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::never())->method('warning');
+        $logger->expects(self::never())->method('error');
+
+        $factory = new McpServerFactory(
+            $logger,
+            new InMemorySessionStore(),
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([new StubMcpTool('contributed_tool', $inputSchema)]),
+        );
+
+        $tools = array_values($factory->createInternalAccess()->registry->getTools()->references);
+
+        self::assertCount(1, $tools);
+        self::assertSame(json_encode($inputSchema), json_encode($tools[0]->inputSchema));
     }
 
     public function testToolCallLoggingEnabledInjectsObservedHandler(): void
@@ -468,6 +573,92 @@ class McpServerFactoryTest extends TestCase
         self::assertSame(200, $response->getStatusCode());
     }
 
+    /**
+     * Host validation is pinned ahead of the era decision, so it guards the
+     * modern leg as well as the handshake one.
+     */
+    public function testTransportRejectsModernEraRequestFromUntrustedHost(): void
+    {
+        $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
+        $this->setRequestHost('attacker.example.net');
+
+        $response = $this->runModernListTools();
+
+        self::assertSame(403, $response->getStatusCode());
+        self::assertStringContainsString('Invalid Host header', $this->body($response));
+    }
+
+    /**
+     * A modern-era (`2026-07-28`) request declares its revision per request and
+     * has no handshake to negotiate one. It must reach the server's modern leg
+     * rather than being turned away at the edge by a rule that only knows the
+     * handshake revisions.
+     */
+    public function testTransportServesModernEraRequest(): void
+    {
+        $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
+        $this->setRequestHost('analytics.example.com');
+
+        $response = $this->runModernListTools();
+
+        self::assertSame(200, $response->getStatusCode());
+        $payload = json_decode($this->body($response), true);
+        self::assertIsArray($payload);
+        self::assertArrayNotHasKey('error', $payload);
+        $result = $payload['result'] ?? null;
+        self::assertIsArray($result);
+        self::assertIsArray($result['tools'] ?? null);
+    }
+
+    /**
+     * A `2026-07-28` client opens with `server/discover` instead of `initialize`. The SDK answers it
+     * ahead of any handler, so this only holds while nothing in front of the transport rejects it.
+     */
+    public function testTransportAnswersServerDiscoverOnTheModernEra(): void
+    {
+        $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
+        $this->setRequestHost('analytics.example.com');
+
+        $response = $this->runModern('server/discover');
+
+        self::assertSame(200, $response->getStatusCode());
+        $payload = json_decode($this->body($response), true);
+        self::assertIsArray($payload);
+        self::assertSame('modern-1', $payload['id'] ?? null);
+        self::assertArrayNotHasKey('error', $payload);
+        $result = $payload['result'] ?? null;
+        self::assertIsArray($result);
+        self::assertIsArray($result['capabilities'] ?? null);
+        self::assertIsArray($result['supportedVersions'] ?? null);
+        self::assertContains(ProtocolVersion::V2026_07_28->value, $result['supportedVersions']);
+    }
+
+    /**
+     * `subscriptions/listen` is answered inside the SDK, ahead of any handler,
+     * so the server cannot decline it. With nothing subscribable to deliver, it
+     * must not hold the worker open for the SDK's default lifetime.
+     */
+    public function testSubscriptionsListenClosesAfterAtMostOneKeepAlive(): void
+    {
+        $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
+        $this->setRequestHost('analytics.example.com');
+
+        $response = $this->runModern('subscriptions/listen', ['Accept' => 'text/event-stream']);
+        $frames = array_values(array_filter(explode("\n\n", $this->drainStream($response))));
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('text/event-stream', $response->getHeaderLine('Content-Type'));
+        // The SDK checks the deadline before each quarter-second keep-alive tick. A worker
+        // paused past the 1 ms deadline before the first check sends none, so allow zero or one.
+        self::assertStringContainsString('notifications/subscriptions/acknowledged', $frames[0]);
+        self::assertStringContainsString('"resultType":"complete"', $frames[count($frames) - 1]);
+        $between = array_slice($frames, 1, -1);
+        self::assertLessThanOrEqual(1, count($between));
+        foreach ($between as $frame) {
+            self::assertSame(': keep-alive', $frame);
+        }
+    }
+
     public function testTransportRejectsUnsupportedProtocolVersion(): void
     {
         $this->setGeneralConfig(['trusted_hosts' => ['analytics.example.com']]);
@@ -476,7 +667,10 @@ class McpServerFactoryTest extends TestCase
         $response = $this->runInitialize(protocolVersion: '2099-01-01');
 
         self::assertSame(400, $response->getStatusCode());
-        self::assertSame(JsonRpcError::INVALID_PARAMS, McpTestHelper::decodeError($response)->code);
+        self::assertSame(
+            JsonRpcError::UNSUPPORTED_PROTOCOL_VERSION,
+            McpTestHelper::decodeError($response)->code,
+        );
     }
 
     public function testTransportAllowsAnyHostWhenTrustedHostsNotConfigured(): void
@@ -762,6 +956,61 @@ class McpServerFactoryTest extends TestCase
         } else {
             $_SERVER['HTTP_X_FORWARDED_HOST'] = $forwardedHost;
         }
+    }
+
+    private function runModernListTools(): ResponseInterface
+    {
+        return $this->runModern('tools/list');
+    }
+
+    /**
+     * @param array<string, string> $extraHeaders
+     */
+    private function runModern(string $method, array $extraHeaders = []): ResponseInterface
+    {
+        $factory = new McpServerFactory(
+            $this->createMock(LoggerInterface::class),
+            new InMemorySessionStore(),
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([]),
+        );
+        $server = $factory->createServer();
+
+        $psr = new Psr17Factory();
+        $request = $psr->createServerRequest('POST', 'https://mcp.test/mcp')
+            ->withHeader('Content-Type', 'application/json')
+            ->withBody($psr->createStream(McpTestHelper::makeModernRequest($method, [], 'modern-1')));
+
+        foreach (McpTestHelper::modernHeaders($method) + $extraHeaders as $name => $value) {
+            $request = $request->withHeader($name, $value);
+        }
+
+        return $server->run(McpServerFactory::createTransport($request));
+    }
+
+    /**
+     * Read a streamed response body. The SSE stream writes its frames straight
+     * to the output buffer and returns an empty string, so capture that instead.
+     */
+    private function drainStream(ResponseInterface $response): string
+    {
+        // A callback buffer keeps what the SDK flushes after each frame, which a
+        // plain ob_get_clean() would no longer see.
+        $streamed = '';
+        ob_start(static function (string $chunk) use (&$streamed): string {
+            $streamed .= $chunk;
+
+            return '';
+        });
+
+        try {
+            $response->getBody()->getContents();
+        } finally {
+            ob_end_clean();
+        }
+
+        return $streamed;
     }
 
     private function runInitialize(?string $origin = null, ?string $protocolVersion = null): ResponseInterface

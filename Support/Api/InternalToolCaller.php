@@ -11,10 +11,13 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\Support\Api;
 
+use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\Content;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\Session;
 use Piwik\Log\LoggerInterface;
@@ -42,10 +45,13 @@ final class InternalToolCaller
     }
 
     /**
+     * `structuredContent` is not narrowed: a plugin tool that builds its own
+     * result may return anything, and narrowing would silently drop it.
+     *
      * @param array<string, mixed> $arguments
      * @return array{
      *     content: list<array<string, mixed>>,
-     *     structuredContent: array<string, mixed>|null,
+     *     structuredContent: mixed,
      *     isError: bool
      * }
      */
@@ -57,6 +63,17 @@ final class InternalToolCaller
 
         try {
             $response = $access->callToolHandler->handle($request, $this->createSession());
+        } catch (MissingRequiredClientCapabilityException) {
+            // An in-process caller declares no capabilities and cannot retry,
+            // so this is an error result rather than -32021.
+            $this->publishToolCallEvent(
+                $sessionId,
+                $name,
+                true,
+                $startedAt,
+                JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY,
+            );
+            return $this->errorPayload('The tool requires a client capability that in-process callers cannot provide.');
         } catch (\Throwable $e) {
             $this->publishToolCallEvent($sessionId, $name, true, $startedAt, JsonRpcError::INTERNAL_ERROR);
             throw $e;
@@ -68,6 +85,19 @@ final class InternalToolCaller
         }
 
         $result = $response->result;
+        if ($result instanceof InputRequiredResult) {
+            // The client answers an ask by retrying; an in-process caller cannot, so it ends the
+            // call with the code the SDK uses for an ask a client cannot answer.
+            $this->publishToolCallEvent(
+                $sessionId,
+                $name,
+                true,
+                $startedAt,
+                JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY,
+            );
+            return $this->errorPayload('The tool asked for client input that in-process callers cannot provide.');
+        }
+
         if (!$result instanceof CallToolResult) {
             $this->publishToolCallEvent($sessionId, $name, true, $startedAt, JsonRpcError::INTERNAL_ERROR);
             return $this->errorPayload('MCP call handler returned an unsupported result type.');
@@ -81,12 +111,9 @@ final class InternalToolCaller
 
         $this->publishToolCallEvent($sessionId, $name, $result->isError, $startedAt);
 
-        /** @var array<string, mixed>|null $structuredContent */
-        $structuredContent = $result->structuredContent;
-
         return [
             'content' => $content,
-            'structuredContent' => $structuredContent,
+            'structuredContent' => $result->structuredContent,
             'isError' => $result->isError,
         ];
     }
@@ -153,7 +180,7 @@ final class InternalToolCaller
     /**
      * @return array{
      *     content: list<array<string, mixed>>,
-     *     structuredContent: array<string, mixed>|null,
+     *     structuredContent: mixed,
      *     isError: bool
      * }
      */
@@ -218,6 +245,10 @@ final class InternalToolCaller
     {
         $session = new Session(new InMemorySessionStore());
         $session->set(McpToolCallOrigin::SESSION_KEY, McpToolCallOrigin::ORIGIN_INTERNAL);
+        // In-process callers have no wire format to negotiate, so they get the revision that
+        // allows any JSON value as `structuredContent`; without it the SDK falls back to the
+        // newest handshake revision and drops a scalar result. Re-check when bumping `mcp/sdk`.
+        $session->set('protocol_version', ProtocolVersion::V2026_07_28->value);
 
         return $session;
     }

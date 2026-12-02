@@ -17,6 +17,7 @@ use Matomo\Dependencies\McpServer\Mcp\Event\RequestEvent;
 use Matomo\Dependencies\McpServer\Mcp\Event\ResponseEvent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Implementation;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
@@ -25,14 +26,17 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\InitializedNotificatio
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\RootsListChangedNotification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\InitializeRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListToolsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\PingRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\ListToolsResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\Session;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 use Piwik\Log\LoggerInterface;
 use Piwik\Piwik;
@@ -40,7 +44,7 @@ use Piwik\Plugins\McpServer\Contracts\Events\McpInitializedEvent;
 use Piwik\Plugins\McpServer\Contracts\Events\McpInitializeEvent;
 use Piwik\Plugins\McpServer\Contracts\Events\McpServerEvent;
 use Piwik\Plugins\McpServer\Contracts\Events\McpToolCallEvent;
-use Piwik\Plugins\McpServer\Contracts\Events\McpToolsListEvent;
+use Piwik\Plugins\McpServer\Contracts\Events\McpToolInputRequiredEvent;
 use Piwik\Plugins\McpServer\Server\ServerEventBridge;
 use Piwik\Tests\Framework\TestCase\IntegrationTestCase;
 
@@ -101,32 +105,130 @@ class ServerEventBridgeTest extends IntegrationTestCase
         self::assertSame('http', $event->transport);
     }
 
-    public function testListToolsResponsePublishesToolNames(): void
+    public function testCallToolResponsePublishesToolCallTimedFromItsRequestEvent(): void
     {
-        $result = new ListToolsResult([
-            $this->tool('alpha'),
-            $this->tool('beta'),
-        ]);
+        $bridge = $this->bridge();
+        $request = $this->request(new CallToolRequest('report_get', ['id' => 1]), 'call-1');
+        $session = $this->handshakeSession();
+
+        $bridge->dispatch(new RequestEvent($request, $session));
+        self::assertSame([], $this->captured, 'Nothing may be published before the call completes.');
+        usleep(2000);
+        $bridge->dispatch($this->responseEvent($request, $this->callToolResult(false), $session));
+
+        $event = $this->singleCaptured(McpToolCallEvent::class);
+        self::assertSame(McpServerEvent::METHOD_TOOLS_CALL, $event->method);
+        self::assertSame('report_get', $event->toolName);
+        self::assertFalse($event->isError);
+        self::assertNull($event->errorCode);
+        self::assertGreaterThanOrEqual(1, $event->durationMs);
+        // The session identifies a handshake-era caller; its initialize event carries the client.
+        self::assertSame(self::SESSION_UUID, $event->sessionId);
+        self::assertNull($event->transport);
+        self::assertNull($event->clientName);
+        self::assertSame(ProtocolVersion::V2025_06_18->value, $event->protocolVersion);
+    }
+
+    public function testCallToolWithoutRequestEventReportsZeroDuration(): void
+    {
+        $request = $this->request(new CallToolRequest('report_get', []), 'call-untimed');
+
+        $this->bridge()->dispatch($this->responseEvent($request, $this->callToolResult(false), $this->session()));
+
+        self::assertSame(0, $this->singleCaptured(McpToolCallEvent::class)->durationMs);
+    }
+
+    public function testCallToolResultFlaggedAsErrorPublishesError(): void
+    {
+        $request = $this->request(new CallToolRequest('report_get', []), 'call-2');
+
+        $this->bridge()->dispatch($this->responseEvent($request, $this->callToolResult(true), $this->session()));
+
+        $event = $this->singleCaptured(McpToolCallEvent::class);
+        self::assertTrue($event->isError);
+        self::assertNull($event->errorCode);
+    }
+
+    /**
+     * The code comes from the error the SDK sends, not from where the call failed: the SDK maps a
+     * thrown exception, or replaces an ask the client cannot answer, after the handler returned.
+     */
+    public function testCallToolErrorPublishesTheCodeTheClientReceived(): void
+    {
+        $bridge = $this->bridge();
+        $request = $this->request(new CallToolRequest('report_get', []), 'err-1');
+        $error = new JsonRpcError('err-1', JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY, 'roots needed');
+
+        $bridge->dispatch(new RequestEvent($request, $this->session()));
+        $bridge->dispatch(new ErrorEvent($error, $request, $this->session(), null));
+
+        $event = $this->singleCaptured(McpToolCallEvent::class);
+        self::assertSame('report_get', $event->toolName);
+        self::assertTrue($event->isError);
+        self::assertSame(JsonRpcError::MISSING_REQUIRED_CLIENT_CAPABILITY, $event->errorCode);
+    }
+
+    /**
+     * A modern-era call can answer with an ask the client fulfils by retrying. That is neither a
+     * failure nor the tool's result, so it is not published as a tool call a subscriber would count.
+     */
+    public function testCallToolAskForInputPublishesInputRequiredNotACall(): void
+    {
+        $request = $this->request(new CallToolRequest('report_get', []), 'ask-1');
+        $ask = new InputRequiredResult(['roots' => new ListRootsRequest()]);
+
+        $this->bridge()->dispatch($this->responseEvent($request, $ask, $this->modernSession()));
+
+        $event = $this->singleCaptured(McpToolInputRequiredEvent::class);
+        self::assertSame(McpServerEvent::METHOD_TOOLS_CALL, $event->method);
+        self::assertSame('report_get', $event->toolName);
+        self::assertNull($event->sessionId);
+        self::assertSame('http', $event->transport);
+        self::assertSame('acme-client', $event->clientName);
+        self::assertSame('3.1.4', $event->clientVersion);
+        self::assertSame(ProtocolVersion::V2026_07_28->value, $event->protocolVersion);
+    }
+
+    /**
+     * A modern-era request has no session, and the SDK hands it a throwaway one whose id would
+     * read as a distinct single-call client. The per-request client declaration takes its place.
+     */
+    public function testModernEraCallToolPublishesTheCallerInsteadOfASessionId(): void
+    {
+        $request = $this->request(new CallToolRequest('report_get', []), 'modern-1');
+
+        $this->bridge()->dispatch($this->responseEvent($request, $this->callToolResult(false), $this->modernSession()));
+
+        $event = $this->singleCaptured(McpToolCallEvent::class);
+        self::assertNull($event->sessionId);
+        self::assertSame('http', $event->transport);
+        self::assertSame('acme-client', $event->clientName);
+        self::assertSame('3.1.4', $event->clientVersion);
+        self::assertSame(ProtocolVersion::V2026_07_28->value, $event->protocolVersion);
+    }
+
+    /**
+     * Tool listings are published by the list handler decorator. Publishing here as well would
+     * report every listing twice.
+     */
+    public function testListToolsResponseIsLeftToTheHandlerChain(): void
+    {
         $request = $this->request(new ListToolsRequest(), 'list-1');
+
+        $result = new ListToolsResult([$this->tool('alpha')]);
 
         $this->bridge()->dispatch($this->responseEvent($request, $result, $this->session()));
 
-        $event = $this->singleCaptured(McpToolsListEvent::class);
-        self::assertSame(McpServerEvent::METHOD_TOOLS_LIST, $event->method);
-        self::assertSame(self::SESSION_UUID, $event->sessionId);
-        self::assertSame(['alpha', 'beta'], $event->toolNames);
+        self::assertSame([], $this->captured);
     }
 
-    public function testListToolsResponseWithUnexpectedResultPublishesGenericEvent(): void
+    public function testRequestEventPublishesNothing(): void
     {
-        $request = $this->request(new ListToolsRequest(), 'list-2');
+        $request = $this->request(new PingRequest(), 'req-only');
 
-        $this->bridge()->dispatch($this->responseEvent($request, null, $this->session()));
+        $this->bridge()->dispatch(new RequestEvent($request, $this->session()));
 
-        $event = $this->singleCaptured(McpServerEvent::class);
-        self::assertSame(McpServerEvent::class, $event::class);
-        self::assertSame(McpServerEvent::METHOD_TOOLS_LIST, $event->method);
-        self::assertSame(self::SESSION_UUID, $event->sessionId);
+        self::assertSame([], $this->captured);
     }
 
     public function testOtherSuccessfulRequestPublishesGenericEvent(): void
@@ -139,84 +241,6 @@ class ServerEventBridgeTest extends IntegrationTestCase
         self::assertSame(McpServerEvent::class, $event::class);
         self::assertSame(PingRequest::getMethod(), $event->method);
         self::assertSame(self::SESSION_UUID, $event->sessionId);
-    }
-
-    public function testCallToolResponsePublishesToolCallEventWithMeasuredDuration(): void
-    {
-        $bridge = $this->bridge();
-        $session = $this->session();
-        $request = $this->request(new CallToolRequest('report_get', ['id' => 1]), 'call-1');
-
-        // The RequestEvent records the start time; the ResponseEvent derives the duration from it.
-        $bridge->dispatch(new RequestEvent($request, $session));
-        $bridge->dispatch($this->responseEvent($request, $this->callToolResult(false), $session));
-
-        $event = $this->singleCaptured(McpToolCallEvent::class);
-        self::assertSame(McpServerEvent::METHOD_TOOLS_CALL, $event->method);
-        self::assertSame(self::SESSION_UUID, $event->sessionId);
-        self::assertSame('report_get', $event->toolName);
-        self::assertFalse($event->isError);
-        self::assertGreaterThanOrEqual(0, $event->durationMs);
-        self::assertNull($event->errorCode);
-    }
-
-    public function testCallToolResponseReflectsErrorResult(): void
-    {
-        $request = $this->request(new CallToolRequest('report_get', []), 'call-err');
-
-        $this->bridge()->dispatch($this->responseEvent($request, $this->callToolResult(true), $this->session()));
-
-        $event = $this->singleCaptured(McpToolCallEvent::class);
-        self::assertTrue($event->isError);
-        self::assertNull($event->errorCode);
-    }
-
-    public function testCallToolResponseWithoutPriorRequestReportsZeroDuration(): void
-    {
-        // No preceding RequestEvent means no recorded start time, so duration falls back to 0.
-        $request = $this->request(new CallToolRequest('report_get', []), 'orphan-1');
-
-        $this->bridge()->dispatch($this->responseEvent($request, $this->callToolResult(false), $this->session()));
-
-        $event = $this->singleCaptured(McpToolCallEvent::class);
-        self::assertSame(0, $event->durationMs);
-    }
-
-    public function testRequestEventPublishesNothing(): void
-    {
-        // A RequestEvent only records timing; nothing is published until the response arrives.
-        $request = $this->request(new CallToolRequest('report_get', []), 'req-only');
-
-        $this->bridge()->dispatch(new RequestEvent($request, $this->session()));
-
-        self::assertSame([], $this->captured);
-    }
-
-    public function testToolErrorEventPublishesToolCallErrorAndDropsPendingTiming(): void
-    {
-        $bridge = $this->bridge();
-        $session = $this->session();
-        $request = $this->request(new CallToolRequest('report_get', []), 'err-1');
-        $error = new JsonRpcError('err-1', JsonRpcError::INTERNAL_ERROR, 'boom');
-
-        $bridge->dispatch(new RequestEvent($request, $session));
-        $bridge->dispatch(new ErrorEvent($error, $request, $session, null));
-
-        $event = $this->singleCaptured(McpToolCallEvent::class);
-        self::assertSame(McpServerEvent::METHOD_TOOLS_CALL, $event->method);
-        self::assertSame(self::SESSION_UUID, $event->sessionId);
-        self::assertSame('report_get', $event->toolName);
-        self::assertTrue($event->isError);
-        self::assertGreaterThanOrEqual(0, $event->durationMs);
-        self::assertSame(JsonRpcError::INTERNAL_ERROR, $event->errorCode);
-
-        // The pending start time was dropped, so a late response for the same id reports 0ms.
-        $bridge->dispatch($this->responseEvent($request, $this->callToolResult(true), $session));
-
-        self::assertCount(2, $this->captured);
-        self::assertInstanceOf(McpToolCallEvent::class, $this->captured[1]);
-        self::assertSame(0, $this->captured[1]->durationMs);
-        self::assertNull($this->captured[1]->errorCode);
     }
 
     public function testNonToolErrorEventPublishesGenericEvent(): void
@@ -273,19 +297,19 @@ class ServerEventBridgeTest extends IntegrationTestCase
     public function testFailingSubscriberIsSwallowedAndLogged(): void
     {
         Piwik::addAction('McpServer.serverEvent', static function (): void {
-            throw new \RuntimeException('subscriber blew up');
+            throw new \RuntimeException('subscriber quoted client-name-sentinel');
         });
 
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects(self::once())
             ->method('debug')
-            ->with(self::stringContains('subscriber blew up'));
+            ->with(
+                'McpServer observability bridge skipped an event: {exception_class}',
+                self::identicalTo(['exception_class' => \RuntimeException::class]),
+            );
 
-        $request = $this->request(
-            new InitializeRequest('2025-03-26', new ClientCapabilities(), new Implementation('acme', '1.0')),
-            'init-throw',
-        );
-        $event = $this->responseEvent($request, null, $this->session());
+        $request = $this->request(new CallToolRequest('report_get', []), 'call-throw');
+        $event = $this->responseEvent($request, $this->callToolResult(false), $this->modernSession());
 
         // A failing subscriber must never disrupt the MCP response: dispatch still returns the event.
         self::assertSame($event, (new ServerEventBridge($logger))->dispatch($event));
@@ -299,6 +323,30 @@ class ServerEventBridgeTest extends IntegrationTestCase
     private function session(string $uuid = self::SESSION_UUID): Session
     {
         return new Session(new InMemorySessionStore(), Uuid::fromString($uuid));
+    }
+
+    /**
+     * A session past `initialize`, which is where the SDK records the version it negotiated.
+     * Deliberately not the latest one, so a test cannot pass on a fallback to the SDK default.
+     */
+    private function handshakeSession(): Session
+    {
+        $session = $this->session();
+        $session->set('protocol_version', ProtocolVersion::V2025_06_18->value);
+
+        return $session;
+    }
+
+    private function modernSession(): Session
+    {
+        $session = $this->handshakeSession();
+        $session->set(RequestMeta::class, new RequestMeta(
+            ProtocolVersion::V2026_07_28->value,
+            new ClientCapabilities(),
+            new Implementation('acme-client', '3.1.4'),
+        ));
+
+        return $session;
     }
 
     private function request(Request $request, string $id): Request

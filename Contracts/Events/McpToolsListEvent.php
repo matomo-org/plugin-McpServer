@@ -13,6 +13,9 @@ namespace Piwik\Plugins\McpServer\Contracts\Events;
 
 /**
  * An MCP `tools/list` request completed: the client discovered the available tools.
+ *
+ * The caller fields mean the same as on {@see McpToolCallEvent}, including that client name and
+ * version are unvalidated.
  */
 final class McpToolsListEvent extends McpServerEvent
 {
@@ -22,6 +25,10 @@ final class McpToolsListEvent extends McpServerEvent
     public function __construct(
         ?string $sessionId,
         public readonly array $toolNames,
+        public readonly ?string $transport = null,
+        public readonly ?string $clientName = null,
+        public readonly ?string $clientVersion = null,
+        public readonly ?string $protocolVersion = null,
     ) {
         parent::__construct(self::METHOD_TOOLS_LIST, $sessionId);
     }
