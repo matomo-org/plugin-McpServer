@@ -320,6 +320,27 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
         self::assertSame('', McpTestHelper::getResponseBody($response));
     }
 
+    public function testBatchIsRefusedByTheEnabledEndpoint(): void
+    {
+        $this->setMcpEnabled(true);
+        Access::getInstance()->setSuperUserAccess(true);
+
+        $_GET['module'] = 'API';
+        $_GET['method'] = 'McpServer.mcp';
+        $_GET['format'] = 'mcp';
+
+        $list = \json_decode(McpTestHelper::makeListToolsRequest('batch-list-1'), true, 512, \JSON_THROW_ON_ERROR);
+        $ping = \json_decode(McpTestHelper::makePingRequest('batch-ping-1'), true, 512, \JSON_THROW_ON_ERROR);
+        $batchPayload = \json_encode([$list, $ping], \JSON_THROW_ON_ERROR);
+
+        $response = $this->createApiWithRequest($this->createRequest($batchPayload))->mcp();
+        $error = McpTestHelper::decodeError($response);
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame(JsonRpcError::INVALID_REQUEST, $error->code);
+        self::assertSame('JSON-RPC batching is not supported; send one message per request.', $error->message);
+    }
+
     public function testPrivilegeCapAllowsViewUserWhenMaximumIsView(): void
     {
         $this->setMcpEnabled(true);

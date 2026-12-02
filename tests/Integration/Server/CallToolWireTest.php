@@ -34,6 +34,7 @@ use Piwik\Plugins\McpServer\Support\Api\ApiMethodOperationClassifier;
 use Piwik\Plugins\McpServer\Support\Logging\ToolCallParameterFormatter;
 use Piwik\Plugins\McpServer\tests\Framework\FixedMcpToolsProvider;
 use Piwik\Plugins\McpServer\tests\Framework\McpTestHelper;
+use Piwik\Plugins\McpServer\tests\Framework\McpTestIntLevel;
 use Piwik\Plugins\McpServer\tests\Framework\StatefulSystemSettingsStub;
 use Piwik\Tests\Framework\TestCase\IntegrationTestCase;
 use Psr\Container\ContainerInterface;
@@ -346,6 +347,25 @@ class CallToolWireTest extends IntegrationTestCase
     }
 
     /**
+     * `mcp/sdk` 0.10 keeps `{}` a JSON object, so an `array`-typed argument refuses it.
+     *
+     * @dataProvider provideEras
+     */
+    public function testEmptyObjectForAnArrayTypedArgumentIsInvalidParams(string $era): void
+    {
+        $error = $this->callToolExpectingError(
+            $era,
+            ReportProcessed::TOOL_NAME,
+            self::reportArguments(['goalMetricsProcessGoals' => new \stdClass()]),
+            $this->builtInTools(),
+        );
+
+        self::assertSame(self::errorStatus($era), $error['status']);
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $error['code']);
+        self::assertNull($this->captured);
+    }
+
+    /**
      * A value the tool's parameter type cannot take is invalid params, as the SDK answers it.
      *
      * @dataProvider provideEras
@@ -361,6 +381,69 @@ class CallToolWireTest extends IntegrationTestCase
 
         self::assertSame(JsonRpcError::INVALID_PARAMS, $error['code']);
         self::assertStringStartsWith('Parameter `count`: ', $error['message']);
+    }
+
+    /**
+     * A value the parameter type cannot take exactly is refused instead of converted: a list or
+     * object for a `string`, an integer beyond the platform range, a fraction for an integer-backed
+     * enum.
+     *
+     * @dataProvider provideInexactArguments
+     *
+     * @param array<string, mixed> $arguments
+     */
+    public function testArgumentTheParameterTypeCannotTakeExactlyIsInvalidParams(
+        string $era,
+        array $arguments,
+        string $parameter,
+    ): void {
+        $error = $this->callToolExpectingError($era, 'typed_tool', $arguments, [$this->typedTool()]);
+
+        self::assertSame(self::errorStatus($era), $error['status']);
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $error['code']);
+        self::assertStringStartsWith("Parameter `{$parameter}`: ", $error['message']);
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, mixed>, string}>
+     */
+    public static function provideInexactArguments(): iterable
+    {
+        $cases = [
+            'list for a string' => [['count' => 1, 'label' => ['x']], 'label'],
+            'object for a string' => [['count' => 1, 'label' => (object) ['x' => 1]], 'label'],
+            'integer string beyond the range' => [['count' => '99999999999999999999', 'label' => 'x'], 'count'],
+            'number beyond the range' => [['count' => 1.0e20, 'label' => 'x'], 'count'],
+            'fraction for an int-backed enum' => [['count' => 1, 'label' => 'x', 'level' => 1.5], 'level'],
+        ];
+
+        foreach (self::provideEras() as $label => [$era]) {
+            foreach ($cases as $case => [$arguments, $parameter]) {
+                yield "{$label}, {$case}" => [$era, $arguments, $parameter];
+            }
+        }
+    }
+
+    /**
+     * An explicit `null` for a nullable parameter with a default reaches the tool as `null`; an
+     * omitted one still gets the default.
+     *
+     * @dataProvider provideEras
+     */
+    public function testExplicitNullForANullableParameterWithADefaultReachesTheTool(string $era): void
+    {
+        $explicit = $this->callTool($era, 'typed_tool', ['count' => 1, 'label' => 'x', 'mode' => null], [
+            $this->typedTool(),
+        ]);
+        $structured = $explicit['structuredContent'] ?? null;
+        self::assertIsArray($structured);
+        self::assertArrayHasKey('mode', $structured);
+        self::assertNull($structured['mode']);
+
+        $omitted = $this->callTool($era, 'typed_tool', ['count' => 1, 'label' => 'x'], [$this->typedTool()]);
+        $structured = $omitted['structuredContent'] ?? null;
+        self::assertIsArray($structured);
+        self::assertSame('default', $structured['mode'] ?? null);
     }
 
     /**
@@ -760,6 +843,8 @@ class CallToolWireTest extends IntegrationTestCase
                     'properties' => [
                         'count' => ['description' => 'Any value; execute() needs an int.'],
                         'label' => ['description' => 'Any value; execute() needs it.'],
+                        'mode' => ['description' => 'Any value; execute() takes a string or null.'],
+                        'level' => ['description' => 'Any value; execute() takes an int-backed enum.'],
                     ],
                 ];
             }
@@ -767,9 +852,13 @@ class CallToolWireTest extends IntegrationTestCase
             /**
              * @return array<string, mixed>
              */
-            public function execute(int $count, string $label): array
-            {
-                return ['count' => $count, 'label' => $label];
+            public function execute(
+                int $count,
+                string $label,
+                ?string $mode = 'default',
+                ?McpTestIntLevel $level = null,
+            ): array {
+                return ['count' => $count, 'label' => $label, 'mode' => $mode, 'level' => $level?->value];
             }
         };
     }

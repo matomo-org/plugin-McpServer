@@ -111,9 +111,76 @@ class McpServerTest extends IntegrationTestCase
         $response = McpTestHelper::postJson($server, '{invalid-json');
         $message = McpTestHelper::decodeError($response);
 
+        self::assertSame(400, $response->getStatusCode());
         self::assertSame(JsonRpcError::PARSE_ERROR, $message->code);
         // PHP 8.6+ appends the error location (e.g. "Syntax error near location 1:2") to JsonException messages.
         self::assertMatchesRegularExpression('/^Syntax error( near location \d+:\d+)?$/', $message->message);
+    }
+
+    public function testInitializeWithASessionIdIsABadRequest(): void
+    {
+        $server = McpTestHelper::buildServer();
+        $sessionId = McpTestHelper::initializeSession($server);
+
+        $response = McpTestHelper::postJson(
+            $server,
+            McpTestHelper::makeInitializeRequest('init-again'),
+            ['Mcp-Session-Id' => $sessionId],
+        );
+        $message = McpTestHelper::decodeError($response);
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame(JsonRpcError::INVALID_REQUEST, $message->code);
+        self::assertSame('A session ID MUST NOT be sent with an "initialize" request.', $message->message);
+    }
+
+    public function testParamsThatDoNotFitTheMethodAreInvalidParams(): void
+    {
+        $server = McpTestHelper::buildServer();
+        $sessionId = McpTestHelper::initializeSession($server);
+        $payload = \json_encode([
+            'jsonrpc' => '2.0',
+            'id' => 'call-without-name',
+            'method' => 'tools/call',
+            'params' => ['arguments' => new \stdClass()],
+        ], \JSON_THROW_ON_ERROR);
+
+        $response = McpTestHelper::postJson($server, $payload, ['Mcp-Session-Id' => $sessionId]);
+        $message = McpTestHelper::decodeError($response);
+
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $message->code);
+        self::assertSame('Missing or invalid "name" parameter for tools/call.', $message->message);
+    }
+
+    /**
+     * `2025-03-26` is still negotiated, but a batch inside a session on it is refused like any other.
+     */
+    public function testBatchIsRefusedInsideASessionOnTheLastBatchingRevision(): void
+    {
+        $server = McpTestHelper::buildServer();
+        $initialize = \json_decode(McpTestHelper::makeInitializeRequest('init-2025'), true, 512, \JSON_THROW_ON_ERROR);
+        self::assertIsArray($initialize);
+        self::assertIsArray($initialize['params'] ?? null);
+        $initialize['params']['protocolVersion'] = '2025-03-26';
+
+        $initializeResponse = McpTestHelper::postJson($server, \json_encode($initialize, \JSON_THROW_ON_ERROR));
+        $result = McpTestHelper::parseInitialize(McpTestHelper::decodeResponse($initializeResponse));
+        self::assertSame('2025-03-26', $result->protocolVersion?->value);
+        $sessionId = $initializeResponse->getHeaderLine('Mcp-Session-Id');
+        self::assertNotSame('', $sessionId);
+
+        $list = \json_decode(McpTestHelper::makeListToolsRequest('list-1'), true, 512, \JSON_THROW_ON_ERROR);
+        $ping = \json_decode(McpTestHelper::makePingRequest('ping-1'), true, 512, \JSON_THROW_ON_ERROR);
+        $response = McpTestHelper::postJson(
+            $server,
+            \json_encode([$list, $ping], \JSON_THROW_ON_ERROR),
+            ['Mcp-Session-Id' => $sessionId, 'MCP-Protocol-Version' => '2025-03-26'],
+        );
+        $message = McpTestHelper::decodeError($response);
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame(JsonRpcError::INVALID_REQUEST, $message->code);
+        self::assertSame(self::BATCH_REFUSED_MESSAGE, $message->message);
     }
 
     /**
