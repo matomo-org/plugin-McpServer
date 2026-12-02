@@ -207,8 +207,8 @@ class API extends \Piwik\Plugin\API
      * @unsanitized
      * @param string $name Registered MCP tool name.
      * @param array<string, mixed> $arguments Arguments validated against the tool input schema and
-     *   passed to the tool as given: nested PHP arrays stay arrays, where a JSON object sent over
-     *   the MCP endpoint reaches a parameter not typed `array` as `\stdClass`.
+     *   passed to the tool as given: nested arrays stay arrays, where over the MCP endpoint they
+     *   may arrive as `\stdClass`; see {@see \Piwik\Plugins\McpServer\Contracts\McpTool}.
      * @param string|null $sessionKey Optional logical session key for grouping related internal calls.
      * @return array{
      *     content: list<array<string, mixed>>,

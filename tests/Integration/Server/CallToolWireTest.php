@@ -263,25 +263,38 @@ class CallToolWireTest extends IntegrationTestCase
     }
 
     /**
-     * A contributed tool gets the SDK's decoding of nested JSON objects: a parameter typed `array`
-     * receives arrays at every level, one without a type, or typed `mixed`, receives `\stdClass`.
+     * Pins the decoding rule documented on {@see McpTool}. The empty nested object tells arrays and
+     * `\stdClass` apart: folded at every level it encodes as `[]`, left a `\stdClass` below the top
+     * level it would encode as `{}`.
      *
      * @dataProvider provideEras
      */
     public function testContributedToolUntypedParameterReceivesNestedObjectsAsStdClass(string $era): void
     {
-        $nested = (object) ['period' => (object) ['from' => 'day']];
+        $nested = (object) ['period' => (object) ['from' => 'day'], 'filters' => new \stdClass()];
 
         $result = $this->callTool(
             $era,
             'decoding_tool',
-            ['loose' => $nested, 'typed' => $nested],
+            [
+                'untyped' => $nested,
+                'loose' => $nested,
+                'typed' => $nested,
+                'iter' => $nested,
+                'union' => $nested,
+                'object' => $nested,
+                'std' => $nested,
+            ],
             [$this->decodingTool()],
         );
 
         self::assertFalse($result['isError'] ?? false);
         self::assertSame(
-            '{"loose":"stdClass","loosePeriod":"stdClass","typed":{"period":{"from":"day"}}}',
+            '{"untyped":"stdClass","loose":"stdClass","loosePeriod":"stdClass",'
+            . '"typed":{"period":{"from":"day"},"filters":[]},'
+            . '"iter":{"period":{"from":"day"},"filters":[]},'
+            . '"union":{"period":{"from":"day"},"filters":[]},'
+            . '"object":"stdClass","objectPeriod":"stdClass","std":"stdClass","stdPeriod":"stdClass"}',
             self::text($result),
         );
     }
@@ -910,17 +923,32 @@ class CallToolWireTest extends IntegrationTestCase
                 $this->inputSchema = [
                     'type' => 'object',
                     'properties' => [
+                        'untyped' => ['type' => 'object'],
                         'loose' => ['type' => 'object'],
                         'typed' => ['type' => 'object'],
+                        'iter' => ['type' => 'object'],
+                        'union' => ['type' => 'object'],
+                        'object' => ['type' => 'object'],
+                        'std' => ['type' => 'object'],
                     ],
                 ];
             }
 
             /**
+             * @param mixed $untyped deliberately without a native type
              * @param array<string, mixed>|null $typed
+             * @param iterable<mixed>|null $iter
+             * @param array<string, mixed>|string|null $union
              */
-            public function execute(mixed $loose = null, ?array $typed = null): string
-            {
+            public function execute(
+                $untyped = null,
+                mixed $loose = null,
+                ?array $typed = null,
+                ?iterable $iter = null,
+                array|string|null $union = null,
+                ?object $object = null,
+                ?\stdClass $std = null,
+            ): string {
                 $loosePeriod = match (true) {
                     $loose instanceof \stdClass => $loose->period ?? null,
                     is_array($loose) => $loose['period'] ?? null,
@@ -928,9 +956,16 @@ class CallToolWireTest extends IntegrationTestCase
                 };
 
                 return (string) json_encode([
+                    'untyped' => get_debug_type($untyped),
                     'loose' => get_debug_type($loose),
                     'loosePeriod' => get_debug_type($loosePeriod),
                     'typed' => $typed,
+                    'iter' => is_array($iter) ? $iter : get_debug_type($iter),
+                    'union' => $union,
+                    'object' => get_debug_type($object),
+                    'objectPeriod' => get_debug_type($object->period ?? null),
+                    'std' => get_debug_type($std),
+                    'stdPeriod' => get_debug_type($std->period ?? null),
                 ]);
             }
         };
