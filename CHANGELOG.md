@@ -6,7 +6,7 @@
 - `subscriptions/listen` requests are acknowledged and closed at once instead of after one keep-alive.
 - `McpServer.serverEvent` now reports `server/discover` with the base `McpServerEvent`.
 - Changed error responses: a tool argument that cannot be converted to the tool's parameter type, or a required one that is missing, returns `-32602` instead of `-32603`.
-- On `2026-07-28` a scalar or `null` result a tool's output schema declares is sent as `structuredContent` (an explicit `null` included), and its JSON is the text content.
+- Changed `structuredContent` on `2026-07-28`: for a tool that declares an output schema, a scalar result is sent as `structuredContent` with its JSON as the text content, and so is a `null` result (as `"structuredContent": null` and the text `null`) when that schema admits null; under a schema that does not, a `null` result has no `structuredContent`.
 - Changed the text content of a tool result that is an array or object to compact JSON instead of pretty-printed JSON.
 - JSON-RPC batch requests are no longer supported: a batch is refused with HTTP 400 and `-32600` on every protocol revision.
 - A `tools/call` whose `arguments` is a JSON array, empty or not, is refused with `-32602` (HTTP 400 on `2026-07-28`, HTTP 200 within a session on session-based revisions). Send an object, or omit `arguments`.

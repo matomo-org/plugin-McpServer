@@ -368,6 +368,17 @@ class InternalToolApiTest extends IntegrationTestCase
         self::assertSame('(null)', $absent['content'][0]['text'] ?? null);
     }
 
+    public function testCallInternalToolSendsNoStructuredContentForANullResultTheSchemaForbids(): void
+    {
+        $result = $this->callContributedTool(
+            $this->resultTool('matomo_object_schema_tool', static fn (): mixed => null, ['type' => 'object']),
+        );
+
+        self::assertFalse($result['isError']);
+        self::assertNull($result['structuredContent']);
+        self::assertSame('(null)', $result['content'][0]['text'] ?? null);
+    }
+
     public function testCallInternalToolReturnsIsErrorWhenToolNeedsASession(): void
     {
         // The handler chain lets this exception through for the SDK to answer -32603; an

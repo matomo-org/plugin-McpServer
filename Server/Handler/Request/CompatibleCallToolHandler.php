@@ -13,6 +13,7 @@ namespace Piwik\Plugins\McpServer\Server\Handler\Request;
 
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\StructuredContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
@@ -75,7 +76,9 @@ use Piwik\Plugins\McpServer\Support\Normalization\ToolIntakeProfiles;
  * surface to the model that can act on it.
  *
  * Unlike the SDK handler, structured output is not validated against the tool's output schema,
- * matching 6.0. Tool-call logging lives in the {@see ObservedCallToolHandler} decorator.
+ * matching 6.0, with one exception: a `null` result is sent as `structuredContent` only when that
+ * schema admits null, and otherwise left out instead of becoming a tool error. Tool-call logging
+ * lives in the {@see ObservedCallToolHandler} decorator.
  *
  * @implements RequestHandlerInterface<mixed>
  */
@@ -173,6 +176,9 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
             $protocolVersion = (new RequestContext($session, $request))->getProtocolVersion();
             if (!$result instanceof CallToolResult) {
                 $structuredContent = self::extractStructuredContent($reference, $result, $protocolVersion);
+                if ($structuredContent === null && !$this->outputSchemaAdmitsNull($reference)) {
+                    $structuredContent = StructuredContent::Absent;
+                }
                 // SEP-2106, as the SDK handler: a primitive `structuredContent` needs its JSON in `content`.
                 $content = $structuredContent === null || is_scalar($structuredContent)
                     ? [new TextContent(json_encode(
@@ -287,6 +293,18 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
             $result,
             is_array($result) ? ProtocolVersion::V2026_07_28 : $protocolVersion,
         );
+    }
+
+    /**
+     * A schema the validator cannot read admits nothing, so the result is left out rather than sent
+     * unchecked.
+     */
+    private function outputSchemaAdmitsNull(ToolReference $reference): bool
+    {
+        $outputSchema = $reference->tool->outputSchema;
+
+        return $outputSchema !== null
+            && $this->schemaValidator->validateAgainstJsonSchema(null, $outputSchema) === [];
     }
 
     /**

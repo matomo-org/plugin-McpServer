@@ -213,10 +213,10 @@ class API extends \Piwik\Plugin\API
      *     structuredContent: mixed,
      *     isError: bool
      * } Serialized MCP tool result payload. `structuredContent` is the tool's
-     *   result as the MCP SDK decodes it, with empty JSON objects as `\stdClass`;
-     *   `null` when there is none, as for a scalar result unless the tool declares
-     *   an output schema, and for a declared `null` result. A scalar or `null`
-     *   `structuredContent` is also the JSON text of `content`.
+     *   structured result as the MCP SDK decodes it, with empty JSON objects as
+     *   `\stdClass`, or `null` when there is none. A scalar or `null` result is
+     *   structured only under an output schema admitting it, and its JSON is then the
+     *   text of `content`.
      */
     public function callInternalTool(string $name, array $arguments = [], ?string $sessionKey = null): array
     {

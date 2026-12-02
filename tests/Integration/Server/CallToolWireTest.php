@@ -387,6 +387,22 @@ class CallToolWireTest extends IntegrationTestCase
     }
 
     /**
+     * A `null` result is structured content only where the tool's output schema admits null; under
+     * one that does not, the member is left out and the text is the plain rendering, in every era.
+     *
+     * @dataProvider provideEras
+     */
+    public function testNullResultUnderASchemaForbiddingNullHasNoStructuredContent(string $era): void
+    {
+        $tool = $this->resultTool('object_schema_tool', static fn (): mixed => null, ['type' => 'object']);
+
+        $result = $this->callTool($era, 'object_schema_tool', new \stdClass(), [$tool]);
+
+        self::assertArrayNotHasKey('structuredContent', $result);
+        self::assertSame('(null)', self::text($result));
+    }
+
+    /**
      * `mcp/sdk` 0.10 requires `arguments` to be a JSON object; a list, empty or not, is refused.
      * The handshake revisions answer a JSON-RPC error inside a session with HTTP 200.
      *
