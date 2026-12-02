@@ -10,18 +10,20 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandlerInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ResourceTemplateReference;
-use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\ResourceNotFoundException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\ResourceReadException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ReadResourceRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\ReadResourceResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ResourceTemplateReference;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RegistryException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ResourceNotFoundException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ResourceReadException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
 use Matomo\Dependencies\McpServer\Mcp\Server\RequestContext;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Psr\Log\LoggerInterface;
@@ -57,15 +59,21 @@ final class ReadResourceHandler implements RequestHandlerInterface
                 $result = $this->referenceHandler->handle($reference, $arguments);
                 // An ask is a result in its own right, not resource contents;
                 // and a handler that built the whole result keeps what it
-                // decided, caching hints included.
-                if ($result instanceof InputRequiredResult || $result instanceof ReadResourceResult) {
+                // decided, caching hints included on the modern era.
+                if ($result instanceof InputRequiredResult) {
                     return new Response($request->getId(), $result);
+                }
+                if ($result instanceof ReadResourceResult) {
+                    return new Response($request->getId(), $this->forRevision($result, $session, $request));
                 }
                 $formatted = $reference->formatResult($result, $uri, $reference->resourceTemplate->mimeType);
             } else {
                 $result = $this->referenceHandler->handle($reference, $arguments);
-                if ($result instanceof InputRequiredResult || $result instanceof ReadResourceResult) {
+                if ($result instanceof InputRequiredResult) {
                     return new Response($request->getId(), $result);
+                }
+                if ($result instanceof ReadResourceResult) {
+                    return new Response($request->getId(), $this->forRevision($result, $session, $request));
                 }
                 $formatted = $reference->formatResult($result, $uri, $reference->resource->mimeType);
             }
@@ -73,6 +81,8 @@ final class ReadResourceHandler implements RequestHandlerInterface
         } catch (MissingRequiredClientCapabilityException $e) {
             // Not a handler failure — the request was unservable, and the client
             // needs to retry declaring the capability. Rendered as -32021.
+            throw $e;
+        } catch (SessionRequiredException $e) {
             throw $e;
         } catch (ResourceReadException $e) {
             $this->logger->error(\sprintf('Error while reading resource "%s": "%s".', $uri, $e->getMessage()), ['exception' => $e]);
@@ -84,8 +94,19 @@ final class ReadResourceHandler implements RequestHandlerInterface
             // revision answering the request decides.
             return (new RequestContext($session, $request))->getProtocolVersion()->usesInvalidParamsForResourceNotFound() ? Error::forInvalidParams($e->getMessage(), $request->getId(), ['uri' => $uri]) : Error::forResourceNotFound($e->getMessage(), $request->getId());
         } catch (\Throwable $e) {
+            if ($e instanceof RegistryException && $e->isInvalidParams()) {
+                $this->logger->warning('Invalid arguments for resource', ['uri' => $uri, 'exception' => $e]);
+                return Error::forInvalidParams($e->getMessage(), $request->getId());
+            }
             $this->logger->error(\sprintf('Unexpected error while reading resource "%s": "%s".', $uri, $e->getMessage()), ['exception' => $e]);
             return Error::forInternalError('Error while reading resource', $request->getId());
         }
+    }
+    /**
+     * Caching hints belong to the modern era.
+     */
+    private function forRevision(ReadResourceResult $result, SessionInterface $session, Request $request) : ReadResourceResult
+    {
+        return (new RequestContext($session, $request))->getProtocolVersion()->isModern() ? $result : new ReadResourceResult($result->contents);
     }
 }

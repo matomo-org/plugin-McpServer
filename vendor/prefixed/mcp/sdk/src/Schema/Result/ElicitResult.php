@@ -10,9 +10,9 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Result;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ElicitAction;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ElicitationMode;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
 /**
  * The client's response to an elicitation/create request from the server.

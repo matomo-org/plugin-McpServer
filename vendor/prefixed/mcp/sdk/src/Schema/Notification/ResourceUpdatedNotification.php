@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Notification;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Notification;
 /**
  * @author Kyrian Obikwelu <koshnawaza@gmail.com>

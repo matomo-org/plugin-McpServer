@@ -10,12 +10,12 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\SamplingMessage;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\ToolResultContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\ToolUseContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\Role;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\SamplingContext;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ModelPreferences;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;

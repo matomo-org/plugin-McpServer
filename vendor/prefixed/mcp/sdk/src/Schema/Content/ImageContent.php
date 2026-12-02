@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Content;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Annotations;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 /**
  * @phpstan-import-type AnnotationsData from Annotations
  *
@@ -69,7 +69,7 @@ class ImageContent extends Content
             throw new InvalidArgumentException(\sprintf('Could not read image file: "%s".', $path));
         }
         $data = base64_encode($contents);
-        $detectedMime = $mimeType ?? mime_content_type($path) ?: 'image/png';
+        $detectedMime = $mimeType ?? MimeType::guess($path) ?? 'image/png';
         return new self($data, $detectedMime, $annotations);
     }
     public static function fromString(string $data, string $mimeType, ?Annotations $annotations = null) : self

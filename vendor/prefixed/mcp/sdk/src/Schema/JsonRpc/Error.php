@@ -10,9 +10,9 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 /**
  * A response to a request that indicates an error occurred.
  *
@@ -116,6 +116,10 @@ class Error implements MessageInterface
     public static final function forHeaderMismatch(string $message, string|int|null $id = null) : self
     {
         return new self($id, self::HEADER_MISMATCH, $message);
+    }
+    public static final function forBodyTooLarge(int $maxBytes) : self
+    {
+        return self::forInvalidRequest(\sprintf('Request body exceeds the maximum allowed size of %d bytes.', $maxBytes));
     }
     /**
      * @param ClientCapabilities $requiredCapabilities the capabilities the server needs to process the request

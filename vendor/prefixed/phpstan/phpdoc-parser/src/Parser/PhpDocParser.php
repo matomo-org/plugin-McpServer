@@ -16,7 +16,6 @@ use PHPStan\ShouldNotHappenException;
 use function array_key_exists;
 use function count;
 use function rtrim;
-use function str_replace;
 use function trim;
 /**
  * @phpstan-import-type ValueType from Doctrine\DoctrineArgument as DoctrineValueType
@@ -106,7 +105,15 @@ class PhpDocParser
             $tokens->next();
             $tagStartLine = $tokens->currentTokenLine();
             $tagStartIndex = $tokens->currentTokenIndex();
-            return $this->enrichWithAttributes($tokens, new Ast\PhpDoc\PhpDocTagNode($tag, $this->enrichWithAttributes($tokens, $this->parseDoctrineTagValue($tokens, $tag), $tagStartLine, $tagStartIndex)), $startLine, $startIndex);
+            try {
+                $tokens->pushSavePoint();
+                $tagValue = $this->parseDoctrineTagValue($tokens, $tag);
+                $tokens->dropSavePoint();
+            } catch (ParserException $e) {
+                $tokens->rollback();
+                $tagValue = new Ast\PhpDoc\InvalidTagValueNode($this->parseOptionalDescription($tokens, \false), $e);
+            }
+            return $this->enrichWithAttributes($tokens, new Ast\PhpDoc\PhpDocTagNode($tag, $this->enrichWithAttributes($tokens, $tagValue, $tagStartLine, $tagStartIndex)), $startLine, $startIndex);
         }
         $startLine = $tokens->currentTokenLine();
         $startIndex = $tokens->currentTokenIndex();
@@ -439,7 +446,8 @@ class PhpDocParser
     }
     private function parseDoctrineArgument(TokenIterator $tokens) : Doctrine\DoctrineArgument
     {
-        if (!$tokens->isCurrentTokenType(Lexer::TOKEN_IDENTIFIER)) {
+        // a quoted key, e.g. "key"="value", is not valid Doctrine syntax, but is accepted as the key
+        if (!$tokens->isCurrentTokenType(Lexer::TOKEN_IDENTIFIER, Lexer::TOKEN_DOUBLE_QUOTED_STRING, Lexer::TOKEN_DOCTRINE_ANNOTATION_STRING)) {
             $startLine = $tokens->currentTokenLine();
             $startIndex = $tokens->currentTokenIndex();
             return $this->enrichWithAttributes($tokens, new Doctrine\DoctrineArgument(null, $this->parseDoctrineArgumentValue($tokens)), $startLine, $startIndex);
@@ -448,8 +456,12 @@ class PhpDocParser
         $startIndex = $tokens->currentTokenIndex();
         try {
             $tokens->pushSavePoint();
+            $isIdentifier = $tokens->isCurrentTokenType(Lexer::TOKEN_IDENTIFIER);
             $currentValue = $tokens->currentTokenValue();
-            $tokens->consumeTokenType(Lexer::TOKEN_IDENTIFIER);
+            $tokens->next();
+            if (!$isIdentifier) {
+                $currentValue = $this->doctrineConstantExprParser->parseDoctrineString($currentValue, $tokens)->value;
+            }
             $key = $this->enrichWithAttributes($tokens, new IdentifierTypeNode($currentValue), $startLine, $startIndex);
             $tokens->consumeTokenType(Lexer::TOKEN_EQUAL);
             $value = $this->parseDoctrineArgumentValue($tokens);
@@ -541,7 +553,7 @@ class PhpDocParser
         $startLine = $tokens->currentTokenLine();
         $startIndex = $tokens->currentTokenIndex();
         if ($tokens->isCurrentTokenType(Lexer::TOKEN_INTEGER)) {
-            $key = new Ast\ConstExpr\ConstExprIntegerNode(str_replace('_', '', $tokens->currentTokenValue()));
+            $key = new Ast\ConstExpr\ConstExprIntegerNode(IntegerLiteralNormalizer::normalizeToDecimal($tokens->currentTokenValue()));
             $tokens->next();
         } elseif ($tokens->isCurrentTokenType(Lexer::TOKEN_DOCTRINE_ANNOTATION_STRING)) {
             $key = $this->doctrineConstantExprParser->parseDoctrineString($tokens->currentTokenValue(), $tokens);
@@ -769,6 +781,7 @@ class PhpDocParser
     {
         $alias = $tokens->currentTokenValue();
         $tokens->consumeTokenType(Lexer::TOKEN_IDENTIFIER);
+        $templateTypes = $tokens->isCurrentTokenType(Lexer::TOKEN_OPEN_ANGLE_BRACKET) ? $this->typeParser->parseTemplateTypes($tokens) : [];
         // support phan-type/psalm-type syntax
         $tokens->tryConsumeTokenType(Lexer::TOKEN_EQUAL);
         $startLine = $tokens->currentTokenLine();
@@ -780,10 +793,10 @@ class PhpDocParser
                     throw new ParserException($tokens->currentTokenValue(), $tokens->currentTokenType(), $tokens->currentTokenOffset(), Lexer::TOKEN_PHPDOC_EOL, null, $tokens->currentTokenLine());
                 }
             }
-            return new Ast\PhpDoc\TypeAliasTagValueNode($alias, $type);
+            return new Ast\PhpDoc\TypeAliasTagValueNode($alias, $type, $templateTypes);
         } catch (ParserException $e) {
             $this->parseOptionalDescription($tokens, \false);
-            return new Ast\PhpDoc\TypeAliasTagValueNode($alias, $this->enrichWithAttributes($tokens, new Ast\Type\InvalidTypeNode($e), $startLine, $startIndex));
+            return new Ast\PhpDoc\TypeAliasTagValueNode($alias, $this->enrichWithAttributes($tokens, new Ast\Type\InvalidTypeNode($e), $startLine, $startIndex), $templateTypes);
         }
     }
     private function parseTypeAliasImportTagValue(TokenIterator $tokens) : Ast\PhpDoc\TypeAliasImportTagValueNode

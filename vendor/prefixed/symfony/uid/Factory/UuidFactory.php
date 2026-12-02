@@ -10,11 +10,12 @@
  */
 namespace Matomo\Dependencies\McpServer\Symfony\Component\Uid\Factory;
 
+use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\UuidV1;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\UuidV4;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\UuidV5;
-use Matomo\Dependencies\McpServer\Symfony\Component\Uid\UuidV6;
+use Matomo\Dependencies\McpServer\Symfony\Component\Uid\UuidV7;
 class UuidFactory
 {
     private string $defaultClass;
@@ -23,7 +24,7 @@ class UuidFactory
     private string $randomBasedClass;
     private ?Uuid $timeBasedNode;
     private ?Uuid $nameBasedNamespace;
-    public function __construct(string|int $defaultClass = UuidV6::class, string|int $timeBasedClass = UuidV6::class, string|int $nameBasedClass = UuidV5::class, string|int $randomBasedClass = UuidV4::class, Uuid|string|null $timeBasedNode = null, Uuid|string|null $nameBasedNamespace = null)
+    public function __construct(string|int $defaultClass = UuidV7::class, string|int $timeBasedClass = UuidV7::class, string|int $nameBasedClass = UuidV5::class, string|int $randomBasedClass = UuidV4::class, Uuid|string|null $timeBasedNode = null, Uuid|string|null $nameBasedNamespace = null)
     {
         if (null !== $timeBasedNode && !$timeBasedNode instanceof Uuid) {
             $timeBasedNode = Uuid::fromString($timeBasedNode);
@@ -55,11 +56,14 @@ class UuidFactory
         }
         return new TimeBasedUuidFactory($this->timeBasedClass, $node);
     }
+    /**
+     * @throws LogicException When no namespace is defined
+     */
     public function nameBased(Uuid|string|null $namespace = null) : NameBasedUuidFactory
     {
         $namespace ??= $this->nameBasedNamespace;
         if (null === $namespace) {
-            throw new \LogicException(\sprintf('A namespace should be defined when using "%s()".', __METHOD__));
+            throw new LogicException(\sprintf('A namespace should be defined when using "%s()".', __METHOD__));
         }
         return new NameBasedUuidFactory($this->nameBasedClass, $this->getNamespace($namespace));
     }

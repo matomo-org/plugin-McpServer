@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Client\Transport;
 
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\RuntimeException;
 use Matomo\Dependencies\McpServer\Mcp\Client\State\ClientStateInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 /**

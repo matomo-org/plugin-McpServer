@@ -10,13 +10,13 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\ResourceNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ResourceUnsubscribeRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\EmptyResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ResourceNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Server\RequestContext;
 use Matomo\Dependencies\McpServer\Mcp\Server\Resource\SubscriptionManagerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;

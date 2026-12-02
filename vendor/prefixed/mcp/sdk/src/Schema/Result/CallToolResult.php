@@ -10,13 +10,14 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Result;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\AudioContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\Content;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\EmbeddedResource;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\ImageContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\ResourceLink;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\StructuredContent;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
 /**
  * The server's response to a tool call.
@@ -34,6 +35,8 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
  */
 class CallToolResult implements ResultInterface
 {
+    public readonly mixed $structuredContent;
+    private readonly bool $structuredContentPresent;
     /**
      * Create a new CallToolResult.
      *
@@ -41,16 +44,23 @@ class CallToolResult implements ResultInterface
      * @param bool                      $isError           Whether the tool execution resulted in an error.  If not set, this is assumed to be false (the call was successful).
      * @param mixed                     $structuredContent Structured result of the call. Any JSON value — object, array,
      *                                                     string, number, boolean or null — conforming to the tool's
-     *                                                     outputSchema when one is declared.
+     *                                                     outputSchema when one is declared. Omit it or pass
+     *                                                     {@see StructuredContent::Absent} to leave the field out.
      * @param array<string, mixed>|null $meta              Optional metadata
      */
-    public function __construct(public readonly array $content, public readonly bool $isError = \false, public readonly mixed $structuredContent = null, public readonly ?array $meta = null)
+    public function __construct(public readonly array $content, public readonly bool $isError = \false, mixed $structuredContent = StructuredContent::Absent, public readonly ?array $meta = null)
     {
+        $this->structuredContentPresent = StructuredContent::Absent !== $structuredContent;
+        $this->structuredContent = $this->structuredContentPresent ? $structuredContent : null;
         foreach ($this->content as $item) {
             if (!$item instanceof Content) {
                 throw new InvalidArgumentException('Content must be an array of Content objects.');
             }
         }
+    }
+    public function hasStructuredContent() : bool
+    {
+        return $this->structuredContentPresent;
     }
     /**
      * Create a new CallToolResult with success status.
@@ -60,7 +70,7 @@ class CallToolResult implements ResultInterface
      */
     public static function success(array $content, ?array $meta = null) : self
     {
-        return new self($content, \false, null, $meta);
+        return new self($content, meta: $meta);
     }
     /**
      * Create a new CallToolResult with error status.
@@ -70,7 +80,7 @@ class CallToolResult implements ResultInterface
      */
     public static function error(array $content, ?array $meta = null) : self
     {
-        return new self($content, \true, null, $meta);
+        return new self($content, \true, meta: $meta);
     }
     /**
      * @param array{
@@ -106,11 +116,11 @@ class CallToolResult implements ResultInterface
         if (isset($data['_meta']) && !\is_array($data['_meta'])) {
             throw new InvalidArgumentException('Invalid "_meta" in CallToolResult data.');
         }
-        return new self($contents, $data['isError'] ?? \false, $data['structuredContent'] ?? null, $data['_meta'] ?? null);
+        return new self($contents, $data['isError'] ?? \false, \array_key_exists('structuredContent', $data) ? $data['structuredContent'] : StructuredContent::Absent, $data['_meta'] ?? null);
     }
     /**
      * @return array{
-     *     content: array<mixed>,
+     *     content: list<mixed>,
      *     isError: bool,
      *     structuredContent?: mixed,
      *     _meta?: array<string, mixed>,
@@ -118,8 +128,8 @@ class CallToolResult implements ResultInterface
      */
     public function jsonSerialize() : array
     {
-        $result = ['content' => $this->content, 'isError' => $this->isError];
-        if (null !== $this->structuredContent) {
+        $result = ['content' => array_values($this->content), 'isError' => $this->isError];
+        if ($this->hasStructuredContent()) {
             $result['structuredContent'] = $this->structuredContent;
         }
         if ($this->meta) {

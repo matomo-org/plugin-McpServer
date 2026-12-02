@@ -10,10 +10,10 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Transport\Http\OAuth;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException as SchemaInvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\SecureUrl as SchemaSecureUrl;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
 /**
- * Parses an absolute URL that must use https, accepting plain http for loopback hosts only.
- *
  * @internal
  *
  * @author Christopher Hertel <mail@christopher-hertel.de>
@@ -27,15 +27,10 @@ final class SecureUrl
      */
     public static function parse(mixed $url, string $label) : array
     {
-        $parts = \is_string($url) ? parse_url($url) : \false;
-        if (\false === $parts || !isset($parts['scheme'], $parts['host'])) {
-            throw new InvalidArgumentException(\sprintf('The %s must be an absolute URL.', $label));
+        try {
+            return SchemaSecureUrl::parse($url, $label);
+        } catch (SchemaInvalidArgumentException $e) {
+            throw new InvalidArgumentException($e->getMessage(), 0, $e);
         }
-        $scheme = strtolower($parts['scheme']);
-        $host = strtolower(trim($parts['host'], '[]'));
-        if ('https' !== $scheme && ('http' !== $scheme || !\in_array($host, ['localhost', '127.0.0.1', '::1'], \true))) {
-            throw new InvalidArgumentException(\sprintf('The %s "%s" must use https; plain http is only accepted for loopback hosts.', $label, $url));
-        }
-        return $parts;
     }
 }

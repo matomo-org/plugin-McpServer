@@ -10,9 +10,9 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Content;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Annotations;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\RuntimeException;
 /**
  * Represents embedded resource content within a message.
  *
@@ -74,7 +74,7 @@ class EmbeddedResource extends Content
         if (\false === $content) {
             throw new RuntimeException(\sprintf('Could not read file: "%s".', $path));
         }
-        $guessedMimeType = $explicitMimeType ?? mime_content_type($path) ?: 'application/octet-stream';
+        $guessedMimeType = $explicitMimeType ?? MimeType::guess($path) ?? 'application/octet-stream';
         if (self::isTextMimeTypeHeuristic($guessedMimeType) && mb_check_encoding($content, 'UTF-8')) {
             $resourceContent = new TextResourceContents($uri, $guessedMimeType, $content);
         } else {
@@ -99,7 +99,7 @@ class EmbeddedResource extends Content
         if (\false === $content) {
             throw new RuntimeException(\sprintf('Could not read file: "%s".', $file->getPathname()));
         }
-        return new self(new BlobResourceContents($uri, $explicitMimeType ?? (mime_content_type($file->getPathname()) ?: null), base64_encode($content)), $annotations);
+        return new self(new BlobResourceContents($uri, $explicitMimeType ?? MimeType::guess($file->getPathname()), base64_encode($content)), $annotations);
     }
     /**
      * @return array{

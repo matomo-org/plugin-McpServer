@@ -37,6 +37,10 @@ class Session implements SessionInterface
      */
     private bool $stored = \false;
     /**
+     * Whether the first read of this session returned nothing.
+     */
+    private bool $nothingRead = \false;
+    /**
      * Keys changed since the last save, or null once clear() or hydrate() replaced all of them.
      *
      * @var array<string, true>|null
@@ -57,7 +61,13 @@ class Session implements SessionInterface
             return \false;
         }
         if (null !== $this->changes) {
-            $data = $this->load();
+            // Writing the changed keys alone onto a session that exists but could not be read would wipe its other keys.
+            if (null === ($data = $this->load())) {
+                if ($this->stored || $this->store->exists($this->id)) {
+                    return \false;
+                }
+                $data = [];
+            }
             foreach (array_keys($this->changes) as $key) {
                 $this->apply($data, (string) $key);
             }
@@ -146,6 +156,11 @@ class Session implements SessionInterface
     {
         return $this->readData();
     }
+    public function isUnreadable() : bool
+    {
+        $this->readData();
+        return $this->nothingRead && !$this->stored && $this->store->exists($this->id);
+    }
     public function hydrate(array $attributes) : void
     {
         $this->data = $attributes;
@@ -161,16 +176,21 @@ class Session implements SessionInterface
      */
     private function readData() : array
     {
-        return $this->data ??= $this->load();
+        if (!isset($this->data)) {
+            $data = $this->load();
+            $this->nothingRead = null === $data;
+            $this->data = $data ?? [];
+        }
+        return $this->data;
     }
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null null when the store returned nothing
      */
-    private function load() : array
+    private function load() : ?array
     {
         $rawData = $this->store->read($this->id);
         if (\false === $rawData) {
-            return [];
+            return null;
         }
         $this->stored = \true;
         // Empty session should not throw

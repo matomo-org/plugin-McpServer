@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Content;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Annotations;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 /**
  * Represents text content in MCP.
  *
@@ -35,7 +35,7 @@ class TextContent extends Content
      */
     public function __construct(public mixed $text, public readonly ?Annotations $annotations = null)
     {
-        $this->text = \is_array($text) || \is_object($text) ? json_encode($text, \JSON_PRETTY_PRINT) : (string) $text;
+        $this->text = \is_array($text) || \is_object($text) ? json_encode($text) : (string) $text;
         parent::__construct('text');
     }
     /**

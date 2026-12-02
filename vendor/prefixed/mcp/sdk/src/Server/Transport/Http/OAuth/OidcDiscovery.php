@@ -12,8 +12,8 @@ namespace Matomo\Dependencies\McpServer\Mcp\Server\Transport\Http\OAuth;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17FactoryDiscovery;
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr18ClientDiscovery;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RuntimeException;
 use Psr\Cache\CacheItemPoolInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Client\ClientExceptionInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Client\ClientInterface;
@@ -36,8 +36,8 @@ use Matomo\Dependencies\McpServer\Psr\Http\Message\RequestFactoryInterface;
  */
 final class OidcDiscovery
 {
+    public const FAILURE_TTL = 10;
     private const CACHE_KEY_PREFIX = 'mcp_oidc_jwks_uri_';
-    private const FAILURE_TTL = 10;
     private ClientInterface $httpClient;
     private RequestFactoryInterface $requestFactory;
     public function __construct(private readonly CacheItemPoolInterface $cache, ?ClientInterface $httpClient = null, ?RequestFactoryInterface $requestFactory = null, private readonly int $cacheTtl = 3600)

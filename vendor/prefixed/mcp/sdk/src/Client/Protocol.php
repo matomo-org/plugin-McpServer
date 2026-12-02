@@ -10,6 +10,9 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Client;
 
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\RequestCancelledException;
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\TimeoutException;
 use Matomo\Dependencies\McpServer\Mcp\Client\Handler\Notification\NotificationHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Client\Handler\Notification\ProgressNotificationHandler;
 use Matomo\Dependencies\McpServer\Mcp\Client\Handler\Request\RequestHandlerInterface;
@@ -22,25 +25,23 @@ use Matomo\Dependencies\McpServer\Mcp\Client\Stateless\ToolCatalog;
 use Matomo\Dependencies\McpServer\Mcp\Client\Transport\HeaderAwareTransportInterface;
 use Matomo\Dependencies\McpServer\Mcp\Client\Transport\HttpTransport;
 use Matomo\Dependencies\McpServer\Mcp\Client\Transport\TransportInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RequestCancelledException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\TimeoutException;
-use Matomo\Dependencies\McpServer\Mcp\JsonRpc\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\LoggingLevel;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidInputMessageException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Implementation;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Notification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
+use Matomo\Dependencies\McpServer\Mcp\Schema\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\CancelledNotification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\InitializedNotification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\ProgressNotification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\DiscoverRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\InitializeRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InitializeResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ServerCapabilities;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 /**
@@ -252,8 +253,12 @@ class Protocol
     {
         \assert(null !== $this->envelope);
         if ($probe instanceof Error) {
-            if (\is_array($probe->data) && \true === ($probe->data[TransportInterface::CONNECTION_LOST] ?? null)) {
-                return $probe;
+            if (\is_array($probe->data)) {
+                foreach ([TransportInterface::CONNECTION_LOST, TransportInterface::RESPONSE_TOO_LARGE, TransportInterface::REDIRECTED] as $marker) {
+                    if (\true === ($probe->data[$marker] ?? null)) {
+                        return $probe;
+                    }
+                }
             }
             if (Error::UNSUPPORTED_PROTOCOL_VERSION !== $probe->code) {
                 return null;
@@ -643,19 +648,17 @@ class Protocol
     {
         $this->logger->debug('Received message', ['input' => $input]);
         try {
-            $messages = $this->messageFactory->create($input);
-        } catch (\JsonException $e) {
+            $message = $this->messageFactory->create($input);
+        } catch (\JsonException|InvalidInputMessageException $e) {
             $this->logger->warning('Failed to parse message', ['exception' => $e]);
             return;
         }
-        foreach ($messages as $message) {
-            if ($message instanceof Response || $message instanceof Error) {
-                $this->handleResponse($message);
-            } elseif ($message instanceof Request) {
-                $this->handleRequest($message);
-            } elseif ($message instanceof Notification) {
-                $this->handleNotification($message);
-            }
+        if ($message instanceof Response || $message instanceof Error) {
+            $this->handleResponse($message);
+        } elseif ($message instanceof Request) {
+            $this->handleRequest($message);
+        } elseif ($message instanceof Notification) {
+            $this->handleNotification($message);
         }
     }
     /**

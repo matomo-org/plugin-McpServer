@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Enum;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\LogicException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\LogicException;
 /**
  * Registry of the MCP protocol revisions this SDK knows about.
  *

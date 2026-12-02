@@ -10,11 +10,10 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Client;
 
-use Matomo\Dependencies\McpServer\Mcp\Client;
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Mcp\Client\Handler\Notification\NotificationHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Client\Handler\Request\RequestHandlerInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Extension\ExtensionInterface;

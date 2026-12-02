@@ -13,7 +13,7 @@ namespace Matomo\Dependencies\McpServer\Mcp\Server\Wire;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\CacheScope;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ResultType;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Implementation;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 /**
  * The wire codec for 2026-07-28: stamps `resultType`, then the SEP-2549 caching
  * hints, then the `_meta` serverInfo identity.
@@ -37,7 +37,7 @@ final class Rev2026Codec implements WireCodecInterface
     public function encodeResult(string $method, array $result, bool $cacheable = \true) : array
     {
         $stamped = $this->stampResultType($method, $result);
-        return $this->stampServerInfo($cacheable ? $this->fillCacheHints($method, $stamped) : $stamped);
+        return $this->stampServerInfo($this->fillCacheHints($method, $stamped, $cacheable));
     }
     /**
      * A result naming its own type keeps it, but only where the method's
@@ -67,13 +67,16 @@ final class Rev2026Codec implements WireCodecInterface
      *
      * @return array<string, mixed>
      */
-    private function fillCacheHints(string $method, array $result) : array
+    private function fillCacheHints(string $method, array $result, bool $cacheable) : array
     {
         if (ResultType::Complete->value !== ($result['resultType'] ?? null)) {
             return $result;
         }
         if (!\in_array($method, self::CACHEABLE_METHODS, \true)) {
             return $result;
+        }
+        if (!$cacheable) {
+            return [...$result, 'ttlMs' => 0, 'cacheScope' => CacheScope::Private->value];
         }
         $ttl = $result['ttlMs'] ?? null;
         $scope = $result['cacheScope'] ?? null;

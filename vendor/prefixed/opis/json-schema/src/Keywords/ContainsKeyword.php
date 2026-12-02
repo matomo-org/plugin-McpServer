@@ -47,10 +47,13 @@ class ContainsKeyword implements Keyword
         $data = $context->currentData();
         $count = count($data);
         $context->markAllAsEvaluatedItems();
+        $isMaxNull = $this->max === null;
+        if ($this->min === 0 && ($isMaxNull || $count <= $this->max)) {
+            return null;
+        }
         if ($this->min > $count) {
             return $this->error($schema, $context, 'minContains', 'Array must have at least {min} items', ['min' => $this->min, 'count' => $count]);
         }
-        $isMaxNull = $this->max === null;
         if ($this->value === \true) {
             if ($count) {
                 if (!$isMaxNull && $count > $this->max) {
@@ -98,7 +101,7 @@ class ContainsKeyword implements Keyword
         if (!$isMaxNull && $valid > $this->max) {
             return $this->error($schema, $context, 'maxContains', 'At most {max} array items must match schema', ['max' => $this->max, 'count' => $valid]);
         }
-        if ($valid) {
+        if ($valid || $this->min === 0) {
             return null;
         }
         return $this->error($schema, $context, 'contains', 'At least one array item must match schema', [], $errors);

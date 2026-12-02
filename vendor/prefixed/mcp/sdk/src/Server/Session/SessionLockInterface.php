@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Session;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionLockException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionLockTimeoutException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionLockException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionLockTimeoutException;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 /**
  * Serializes the requests of one session across the workers that serve it.

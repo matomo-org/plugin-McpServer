@@ -23,10 +23,8 @@ use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Factory\UlidFactory;
 #[AsCommand(name: 'ulid:generate', description: 'Generate a ULID')]
 class GenerateUlidCommand extends Command
 {
-    private UlidFactory $factory;
-    public function __construct(?UlidFactory $factory = null)
+    public function __construct(private UlidFactory $factory = new UlidFactory())
     {
-        $this->factory = $factory ?? new UlidFactory();
         parent::__construct();
     }
     protected function configure() : void
@@ -62,7 +60,7 @@ EOF
             }
         }
         $formatOption = $input->getOption('format');
-        if (\in_array($formatOption, $this->getAvailableFormatOptions())) {
+        if (\in_array($formatOption, $this->getAvailableFormatOptions(), \true)) {
             $format = 'to' . ucfirst($formatOption);
         } else {
             $io->error(\sprintf('Invalid format "%s", supported formats are "%s".', $formatOption, implode('", "', $this->getAvailableFormatOptions())));
@@ -85,6 +83,7 @@ EOF
             $suggestions->suggestValues($this->getAvailableFormatOptions());
         }
     }
+    /** @return string[] */
     private function getAvailableFormatOptions() : array
     {
         return ['base32', 'base58', 'rfc4122'];

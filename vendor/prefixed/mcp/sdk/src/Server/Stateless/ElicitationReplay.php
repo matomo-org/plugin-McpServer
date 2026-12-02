@@ -10,11 +10,11 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Stateless;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ElicitationMode;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ElicitRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\ElicitResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\LogicException;
 /**
  * Answers a handler's {@see \Mcp\Server\ClientGateway::elicit()} on a lifecycle
  * that has no server-initiated requests.

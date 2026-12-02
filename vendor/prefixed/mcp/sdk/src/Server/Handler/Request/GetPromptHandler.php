@@ -10,17 +10,19 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandlerInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\PromptGetException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\PromptNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\GetPromptRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\GetPromptResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\PromptGetException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\PromptNotFoundException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RegistryException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -61,6 +63,8 @@ final class GetPromptHandler implements RequestHandlerInterface
             // Not a handler failure — the request was unservable, and the client
             // needs to retry declaring the capability. Rendered as -32021.
             throw $e;
+        } catch (SessionRequiredException $e) {
+            throw $e;
         } catch (PromptGetException $e) {
             $this->logger->error(\sprintf('Error while handling prompt "%s": "%s".', $promptName, $e->getMessage()), ['exception' => $e]);
             return Error::forInternalError($e->getMessage(), $request->getId());
@@ -70,6 +74,10 @@ final class GetPromptHandler implements RequestHandlerInterface
             // resource: -32002 was never the code for this.
             return Error::forInvalidParams($e->getMessage(), $request->getId());
         } catch (\Throwable $e) {
+            if ($e instanceof RegistryException && $e->isInvalidParams()) {
+                $this->logger->warning('Invalid arguments for prompt', ['prompt_name' => $promptName, 'exception' => $e]);
+                return Error::forInvalidParams($e->getMessage(), $request->getId());
+            }
             $this->logger->error(\sprintf('Unexpected error while handling prompt "%s": "%s".', $promptName, $e->getMessage()), ['exception' => $e]);
             return Error::forInternalError('Error while handling prompt', $request->getId());
         }

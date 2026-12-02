@@ -11,10 +11,11 @@
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Transport;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17FactoryDiscovery;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Server\Authorization\AccessToken;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionStoreException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\StatelessProtocol;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\Http\Middleware\CorsMiddleware;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\Http\Middleware\DnsRebindingProtectionMiddleware;
@@ -56,6 +57,13 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
     public const SESSION_HEADER = 'Mcp-Session-Id';
     public const PROTOCOL_VERSION_HEADER = 'Mcp-Protocol-Version';
     /**
+     * PSR-7 request attribute holding a non-empty string that identifies the authenticated principal.
+     *
+     * A session only serves the principal that opened it. Without this attribute, the principal is
+     * the one of the request's {@see AccessToken}; set it to identify users another way.
+     */
+    public const PRINCIPAL_ATTRIBUTE = 'mcp.principal';
+    /**
      * Upper bound on the request body read for a POST, guarding against memory
      * exhaustion from an oversized (or unbounded chunked) payload.
      */
@@ -67,10 +75,11 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
     private ?StatelessProtocol $stateless = null;
     /** @var non-empty-list<ProtocolVersion>|null null names every handshake revision */
     private ?array $handshakeVersions = null;
+    private bool $sessionless = \false;
+    private ProtocolVersion $headerProtocolVersion = ProtocolVersion::DEFAULT_HEADER_VERSION;
     private ?string $immediateResponse = null;
     private ?int $immediateStatusCode = null;
-    /** @var list<string> responses to the requests of the current POST */
-    private array $responses = [];
+    private ?string $jsonRpcResponse = null;
     /** @var list<MiddlewareInterface>|null null until {@see self::listen()} resolves the defaults */
     private ?array $middleware;
     /**
@@ -144,6 +153,25 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
     {
         $this->handshakeVersions = $versions;
     }
+    /**
+     * Serves the handshake era without sessions: no `Mcp-Session-Id` is read or
+     * sent, and `DELETE`, like `GET`, is answered with `405`.
+     *
+     * @internal called by {@see \Mcp\Server\Protocol::connect()} for a server built without {@see \Mcp\Server\Builder::setSession()}
+     */
+    public function setSessionless(bool $sessionless) : void
+    {
+        $this->sessionless = $sessionless;
+    }
+    /**
+     * The revision the `Mcp-Protocol-Version` header of the handshake-era request names, or the one the spec assumes without it.
+     *
+     * @internal read by {@see \Mcp\Server\Protocol} for a server built without {@see \Mcp\Server\Builder::setSession()}
+     */
+    public function getHeaderProtocolVersion() : ProtocolVersion
+    {
+        return $this->headerProtocolVersion;
+    }
     public function send(string $data, array $context) : void
     {
         // An error with its own HTTP status rejects the whole POST and is its only answer.
@@ -152,7 +180,7 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
             $this->immediateStatusCode = $context['status_code'];
             return;
         }
-        $this->responses[] = $data;
+        $this->jsonRpcResponse = $data;
     }
     public function listen() : ResponseInterface
     {
@@ -166,10 +194,11 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
     /**
      * @param string           $body        the request body, already read and bounded by {@see self::handleRequest()}
      * @param AccessToken|null $accessToken the token the request was authorized with, see {@see self::accessToken()}
+     * @param string|null      $principal   the principal the request was authenticated as, see {@see self::PRINCIPAL_ATTRIBUTE}
      */
-    protected function handlePostRequest(string $body, ?AccessToken $accessToken = null) : ResponseInterface
+    protected function handlePostRequest(string $body, ?AccessToken $accessToken = null, ?string $principal = null) : ResponseInterface
     {
-        $this->handleMessage($body, $this->sessionId, $accessToken);
+        $this->handleMessage($body, $this->sessionId, $accessToken, $principal);
         // Consume the immediate response exactly once, so a transport instance
         // reused for a later POST does not replay it.
         $immediateResponse = $this->immediateResponse;
@@ -177,7 +206,7 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
         $this->immediateResponse = null;
         $this->immediateStatusCode = null;
         if (null !== $immediateResponse) {
-            $this->responses = [];
+            $this->jsonRpcResponse = null;
             return $this->responseFactory->createResponse($immediateStatusCode ?? 200)->withHeader('Content-Type', 'application/json')->withBody($this->streamFactory->createStream($immediateResponse));
         }
         if (null !== $this->sessionFiber) {
@@ -186,33 +215,44 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
         }
         return $this->createJsonResponse();
     }
-    protected function handleDeleteRequest() : ResponseInterface
+    /**
+     * @param string|null $principal the principal the request was authenticated as, see {@see self::PRINCIPAL_ATTRIBUTE}
+     */
+    protected function handleDeleteRequest(?string $principal = null) : ResponseInterface
     {
         if (!$this->sessionId) {
             return $this->createErrorResponse(Error::forInvalidRequest(self::SESSION_HEADER . ' header is required.'), 400);
         }
-        $this->handleSessionEnd($this->sessionId);
+        try {
+            $ended = $this->handleSessionEnd($this->sessionId, $principal);
+        } catch (SessionStoreException $e) {
+            $this->logger->error('Session store is unavailable.', ['session_id' => $this->sessionId->toRfc4122(), 'exception' => $e]);
+            return $this->createErrorResponse(Error::forInternalError('Session store is unavailable.'), 503);
+        }
+        if (!$ended) {
+            return $this->createErrorResponse(Error::forInvalidRequest('Session not found or has expired.'), 404);
+        }
         return $this->responseFactory->createResponse(200);
     }
     protected function createJsonResponse() : ResponseInterface
     {
-        // A POST without requests (only responses or notifications) is accepted
+        // A POST without a request (a response or a notification) is accepted
         // without a body, so the session's queued messages stay for a later answer.
-        if ([] === $this->responses) {
+        if (null === $this->jsonRpcResponse) {
             return $this->responseFactory->createResponse(202);
         }
-        $responses = $this->responses;
-        $this->responses = [];
-        // A JSON answer holds the responses alone, so messages queued for the
-        // session make it a stream that carries them ahead of the responses.
+        $jsonRpcResponse = $this->jsonRpcResponse;
+        $this->jsonRpcResponse = null;
+        // A JSON answer holds the response alone, so messages queued for the
+        // session make it a stream that carries them ahead of the response.
         $queued = array_column($this->getOutgoingMessages($this->sessionId), 'message');
         if ([] === $queued) {
-            $response = $this->responseFactory->createResponse(200)->withHeader('Content-Type', 'application/json')->withBody($this->streamFactory->createStream(1 === \count($responses) ? $responses[0] : '[' . implode(',', $responses) . ']'));
+            $response = $this->responseFactory->createResponse(200)->withHeader('Content-Type', 'application/json')->withBody($this->streamFactory->createStream($jsonRpcResponse));
         } else {
-            $events = array_map(static fn(string $message): string => "event: message\ndata: {$message}\n\n", [...$queued, ...$responses]);
+            $events = array_map(static fn(string $message): string => "event: message\ndata: {$message}\n\n", [...$queued, $jsonRpcResponse]);
             $response = $this->responseFactory->createResponse(200)->withHeader('Content-Type', 'text/event-stream')->withHeader('Cache-Control', 'no-cache')->withBody($this->streamFactory->createStream(implode('', $events)));
         }
-        if ($this->sessionId) {
+        if ($this->sessionId && !$this->sessionless) {
             $response = $response->withHeader(self::SESSION_HEADER, $this->sessionId->toRfc4122());
         }
         return $response;
@@ -220,28 +260,21 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
     protected function createStreamedResponse() : ResponseInterface
     {
         $fiber = $this->sessionFiber;
-        // The other requests of a batch whose handler did not suspend.
-        $responses = $this->responses;
-        $this->responses = [];
-        $callback = function () use($fiber, $responses) : void {
+        $chunks = function () use($fiber) : \Generator {
             if (null === $fiber) {
                 return;
             }
             try {
                 $this->logger->info('SSE: Starting request processing loop');
-                foreach ($responses as $message) {
-                    echo "event: message\n";
-                    echo "data: {$message}\n\n";
-                    @ob_flush();
-                    flush();
-                }
-                $lastKeepAlive = null;
                 while ($fiber->isSuspended()) {
-                    $this->flushOutgoingMessages($this->sessionId);
+                    yield from $this->outgoingFrames();
                     $pendingRequests = $this->getPendingRequests($this->sessionId, $fiber);
                     if (empty($pendingRequests)) {
-                        $yielded = $fiber->resume();
-                        $this->handleFiberYield($yielded, $this->sessionId, $fiber);
+                        if (null !== ($error = $this->resumeHandlerFiber($fiber, $this->sessionId))) {
+                            yield from $this->outgoingFrames();
+                            yield from $this->finalFrame($error);
+                            return;
+                        }
                         continue;
                     }
                     $resumed = \false;
@@ -249,40 +282,52 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
                         $requestId = Uuid::fromString($pending['request_id']);
                         $response = $this->checkForResponse($requestId, $this->sessionId);
                         if (null !== $response) {
-                            $yielded = $fiber->resume($response);
-                            $this->handleFiberYield($yielded, $this->sessionId, $fiber);
+                            if (null !== ($error = $this->resumeHandlerFiber($fiber, $this->sessionId, $response))) {
+                                yield from $this->outgoingFrames();
+                                yield from $this->finalFrame($error);
+                                return;
+                            }
                             $resumed = \true;
                             break;
                         }
                     }
                     if (!$resumed) {
-                        // PHP only notices a dropped peer when it writes, so the
-                        // idle stream writes, or a vanished client would pin this
-                        // worker until the pending request times out. Paced like
-                        // the stateless keep-alive, not at every tick.
-                        $now = microtime(\true);
-                        if (null === $lastKeepAlive || $now - $lastKeepAlive >= 0.25) {
-                            $lastKeepAlive = $now;
-                            echo ": keep-alive\n\n";
-                            @ob_flush();
-                            flush();
-                        }
-                        if ($this->isConnectionAborted()) {
-                            $this->logger->info('SSE: Client disconnected, dropping the suspended request.');
-                            return;
-                        }
-                        usleep(100000);
+                        // An idle turn: the consumer paces it and keeps it alive.
+                        (yield '');
                     }
-                    // Prevent tight loop
                 }
-                $this->handleFiberTermination($fiber);
+                yield from $this->finalFrame($fiber->getReturn());
             } finally {
                 $this->sessionFiber = null;
             }
         };
-        $stream = new CallbackStream($callback, $this->logger);
+        $callback = function () use($chunks) : void {
+            $lastKeepAlive = null;
+            foreach ($chunks() as $chunk) {
+                if ('' !== $chunk) {
+                    echo $chunk;
+                    @ob_flush();
+                    flush();
+                    continue;
+                }
+                // PHP spots a dropped peer only by writing, so an idle turn writes a keep-alive, at most every 0.25s.
+                $now = microtime(\true);
+                if (null === $lastKeepAlive || $now - $lastKeepAlive >= 0.25) {
+                    $lastKeepAlive = $now;
+                    echo ": keep-alive\n\n";
+                    @ob_flush();
+                    flush();
+                }
+                if ($this->isConnectionAborted()) {
+                    $this->logger->info('SSE: Client disconnected, dropping the suspended request.');
+                    return;
+                }
+                usleep(100000);
+            }
+        };
+        $stream = new CallbackStream($callback, $this->logger, $chunks);
         $response = $this->responseFactory->createResponse(200)->withHeader('Content-Type', 'text/event-stream')->withHeader('Cache-Control', 'no-cache')->withHeader('Connection', 'keep-alive')->withHeader('X-Accel-Buffering', 'no')->withBody($stream);
-        if ($this->sessionId) {
+        if ($this->sessionId && !$this->sessionless) {
             $response = $response->withHeader(self::SESSION_HEADER, $this->sessionId->toRfc4122());
         }
         return $response;
@@ -292,32 +337,26 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
         return 1 === connection_aborted();
     }
     /**
-     * @param McpFiber $fiber
+     * @return \Generator<int, string>
      */
-    protected function handleFiberTermination(\Fiber $fiber) : void
+    private function finalFrame(mixed $finalResult) : \Generator
     {
-        $finalResult = $fiber->getReturn();
-        if (null !== $finalResult) {
-            try {
-                $encoded = json_encode($finalResult, \JSON_THROW_ON_ERROR);
-                echo "event: message\n";
-                echo "data: {$encoded}\n\n";
-                @ob_flush();
-                flush();
-            } catch (\JsonException $e) {
-                $this->logger->error('SSE: Failed to encode final Fiber result.', ['exception' => $e]);
-            }
+        if (null === $finalResult) {
+            return;
         }
-        $this->sessionFiber = null;
+        try {
+            (yield "event: message\ndata: " . json_encode($finalResult, \JSON_THROW_ON_ERROR) . "\n\n");
+        } catch (\JsonException $e) {
+            $this->logger->error('SSE: Failed to encode final Fiber result.', ['exception' => $e]);
+        }
     }
-    protected function flushOutgoingMessages(?Uuid $sessionId) : void
+    /**
+     * @return \Generator<int, string>
+     */
+    private function outgoingFrames() : \Generator
     {
-        $messages = $this->getOutgoingMessages($sessionId);
-        foreach ($messages as $message) {
-            echo "event: message\n";
-            echo "data: {$message['message']}\n\n";
-            @ob_flush();
-            flush();
+        foreach ($this->getOutgoingMessages($this->sessionId) as $message) {
+            (yield "event: message\ndata: {$message['message']}\n\n");
         }
     }
     protected function createErrorResponse(Error $jsonRpcError, int $statusCode) : ResponseInterface
@@ -325,7 +364,7 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
         $payload = json_encode($jsonRpcError, \JSON_THROW_ON_ERROR);
         $response = $this->responseFactory->createResponse($statusCode)->withHeader('Content-Type', 'application/json')->withBody($this->streamFactory->createStream($payload));
         if (405 === $statusCode) {
-            $response = $response->withHeader('Allow', 'POST, DELETE, OPTIONS');
+            $response = $response->withHeader('Allow', $this->sessionless ? 'POST, OPTIONS' : 'POST, DELETE, OPTIONS');
         }
         return $response;
     }
@@ -365,7 +404,7 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
             $body = $this->readBody($request->getBody());
             if (null === $body) {
                 $this->logger->warning('Rejected POST body exceeding the maximum allowed size.', ['limit' => $this->maxBodyBytes]);
-                return $this->createErrorResponse(Error::forInvalidRequest(\sprintf('Request body exceeds the maximum allowed size of %d bytes.', $this->maxBodyBytes)), 413);
+                return $this->createErrorResponse(Error::forBodyTooLarge($this->maxBodyBytes), 413);
             }
         }
         $classification = $this->classifier->classify($request->getMethod(), $body, self::headers($request));
@@ -383,6 +422,14 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
     }
     private function handleHandshakeRequest(ServerRequestInterface $request, ?string $body) : ResponseInterface
     {
+        // Already validated by ProtocolVersionMiddleware.
+        $this->headerProtocolVersion = ProtocolVersion::tryFrom($request->getHeaderLine(self::PROTOCOL_VERSION_HEADER)) ?? ProtocolVersion::DEFAULT_HEADER_VERSION;
+        if ($this->sessionless) {
+            return match ($request->getMethod()) {
+                'POST' => $this->handlePostRequest($body ?? '', self::accessToken($request)),
+                default => $this->createErrorResponse(Error::forInvalidRequest('Method Not Allowed'), 405),
+            };
+        }
         $sessionIdHeaders = $request->getHeader(self::SESSION_HEADER);
         if (\count($sessionIdHeaders) > 1) {
             return $this->createErrorResponse(Error::forInvalidRequest(self::SESSION_HEADER . ' header must not be repeated.'), 400);
@@ -394,9 +441,14 @@ class StreamableHttpTransport extends BaseTransport implements StatelessAwareTra
         } catch (\InvalidArgumentException) {
             return $this->createErrorResponse(Error::forInvalidRequest(self::SESSION_HEADER . ' header must be a valid UUID.'), 400);
         }
+        $principal = $request->getAttribute(self::PRINCIPAL_ATTRIBUTE) ?? self::accessToken($request)?->getPrincipal();
+        if (null !== $principal && (!\is_string($principal) || '' === $principal)) {
+            $this->logger->error(\sprintf('The "%s" request attribute must be a non-empty string, got "%s".', self::PRINCIPAL_ATTRIBUTE, get_debug_type($principal)));
+            return $this->createErrorResponse(Error::forInternalError('Internal error'), 500);
+        }
         return match ($request->getMethod()) {
-            'POST' => $this->handlePostRequest($body ?? '', self::accessToken($request)),
-            'DELETE' => $this->handleDeleteRequest(),
+            'POST' => $this->handlePostRequest($body ?? '', self::accessToken($request), $principal),
+            'DELETE' => $this->handleDeleteRequest($principal),
             default => $this->createErrorResponse(Error::forInvalidRequest('Method Not Allowed'), 405),
         };
     }

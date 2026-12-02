@@ -10,27 +10,39 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server;
 
-use Matomo\Dependencies\McpServer\Mcp\Event\ClientResponseEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\ErrorEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\NotificationEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\RequestEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\ResponseEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\ServerRequestEvent;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidInputMessageException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionLockException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionLockTimeoutException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionStoreException;
-use Matomo\Dependencies\McpServer\Mcp\JsonRpc\MessageFactory;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidInputMessageException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
+use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\MessageInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Notification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
+use Matomo\Dependencies\McpServer\Mcp\Schema\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\InitializeRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ResourceSubscribeRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ResourceUnsubscribeRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\SetLogLevelRequest;
 use Matomo\Dependencies\McpServer\Mcp\Server\Authorization\AccessToken;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ClientResponseEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ErrorEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\NotificationEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\RequestEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ResponseEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ServerRequestEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ConfigurationException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RuntimeException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionLockException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionLockTimeoutException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionStoreException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\EventLoopSessionLock;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\FiberContextInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\FiberSchedulerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\HandlerFibers;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Notification\NotificationHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Session\EphemeralSession;
+use Matomo\Dependencies\McpServer\Mcp\Server\Session\EphemeralSessionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionLockInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionManagerInterface;
@@ -38,6 +50,7 @@ use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\InputContext;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestStateCodec;
 use Matomo\Dependencies\McpServer\Mcp\Server\Suspension\NotificationSuspension;
 use Matomo\Dependencies\McpServer\Mcp\Server\Suspension\RequestSuspension;
+use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\TransportInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
@@ -63,6 +76,11 @@ class Protocol
     /** Session key for active request meta */
     public const SESSION_ACTIVE_REQUEST_META = '_mcp.active_request_meta';
     public const SESSION_LOGGING_LEVEL = '_mcp.logging_level';
+    private const SESSION_NOT_FOUND_MESSAGE = 'Session not found or has expired.';
+    /** Session key for the fingerprint of the principal that opened the session, null when it was opened without one */
+    private const SESSION_PRINCIPAL = '_mcp.principal';
+    /** Requests whose effect has to outlast them, which a server without sessions cannot keep. */
+    private const SESSION_SCOPED_REQUESTS = [ResourceSubscribeRequest::class, ResourceUnsubscribeRequest::class, SetLogLevelRequest::class];
     /**
      * Deliberately generic: unexpected throwables carry internal details such as file paths, class
      * names and argument types, which must not be handed to the peer. The full exception is logged.
@@ -96,12 +114,16 @@ class Protocol
      * @var array<string, true>
      */
     private array $droppedAwaitedRequestIds = [];
+    private readonly ?SessionLockInterface $sessionLock;
     /**
      * @param array<int, RequestHandlerInterface<ResultInterface|array<string, mixed>>> $requestHandlers
      * @param array<int, NotificationHandlerInterface>                                  $notificationHandlers
+     * @param bool                                                                      $sessionless          serve each handshake-era request over Streamable HTTP
+     *                                                                                                        on a session of its own, without a `Mcp-Session-Id`
      */
-    public function __construct(private readonly array $requestHandlers, private readonly array $notificationHandlers, private readonly MessageFactory $messageFactory, private readonly SessionManagerInterface $sessionManager, private readonly LoggerInterface $logger = new NullLogger(), private readonly ?EventDispatcherInterface $eventDispatcher = null, private readonly ?InputRequiredShim $inputRequiredShim = null, private readonly ?RequestStateCodec $requestStateCodec = null, private readonly ?SessionLockInterface $sessionLock = null)
+    public function __construct(private readonly array $requestHandlers, private readonly array $notificationHandlers, private readonly MessageFactory $messageFactory, private readonly SessionManagerInterface $sessionManager, private readonly LoggerInterface $logger = new NullLogger(), private readonly ?EventDispatcherInterface $eventDispatcher = null, private readonly ?InputRequiredShim $inputRequiredShim = null, private readonly ?RequestStateCodec $requestStateCodec = null, ?SessionLockInterface $sessionLock = null, private readonly ?FiberSchedulerInterface $fiberScheduler = null, private readonly ?FiberContextInterface $fiberContext = null, private readonly bool $sessionless = \false)
     {
+        $this->sessionLock = null !== $sessionLock && null !== $fiberScheduler ? new EventLoopSessionLock($sessionLock, $fiberScheduler) : $sessionLock;
         $this->awaitedRequestIds = new \WeakMap();
         $this->fiberOutgoingMessages = new \WeakMap();
     }
@@ -115,10 +137,13 @@ class Protocol
     public function connect(TransportInterface $transport) : void
     {
         $transport->onMessage($this->processInput(...));
-        $transport->onSessionEnd($this->destroySession(...));
+        if ($this->isSessionless($transport)) {
+            $transport->setSessionless(\true);
+        }
+        $transport->onSessionEnd($this->endSession(...));
         // The transport keeps these callbacks, so they reference it weakly to not keep it alive.
         $transportRef = \WeakReference::create($transport);
-        $transport->setOutgoingMessagesProvider(fn(Uuid $sessionId): array => [...$this->takeFiberOutgoingMessages($transportRef->get()), ...$this->consumeOutgoingMessages($sessionId)]);
+        $transport->setOutgoingMessagesProvider(fn(Uuid $sessionId): array => [...$this->takeFiberOutgoingMessages($transportRef->get()), ...$this->isSessionless($transportRef->get()) ? [] : $this->consumeOutgoingMessages($sessionId)]);
         $transport->setPendingRequestsProvider(fn(Uuid $sessionId, \Fiber $fiber): array => $this->getAwaitedPendingRequests($fiber, $sessionId));
         $transport->setResponseFinder($this->checkResponse(...));
         $transport->setFiberYieldHandler(function (mixed $yieldedValue, ?Uuid $sessionId, \Fiber $fiber) use($transportRef) : void {
@@ -133,13 +158,14 @@ class Protocol
      *
      * @param TransportInterface<mixed> $transport
      * @param AccessToken|null          $accessToken the token the input was authorized with, if the transport authorizes
+     * @param string|null               $principal   who the input was authenticated as, if the transport authenticates
      */
-    public function processInput(TransportInterface $transport, string $input, ?Uuid $sessionId, ?AccessToken $accessToken = null) : void
+    public function processInput(TransportInterface $transport, string $input, ?Uuid $sessionId, ?AccessToken $accessToken = null, ?string $principal = null) : void
     {
         // Last line of defense: a malformed message must never escape as a PHP error and take the
         // server process down.
         try {
-            $this->doProcessInput($transport, $input, $sessionId, $accessToken);
+            $this->doProcessInput($transport, $input, $sessionId, $accessToken, $principal);
         } catch (\Throwable $e) {
             $this->logger->error(\sprintf('Uncaught exception while processing input: %s', $e->getMessage()), ['exception' => $e]);
             // Only a request may be answered. Replying to a notification would violate JSON-RPC,
@@ -148,7 +174,7 @@ class Protocol
                 return;
             }
             try {
-                $this->sendResponse($transport, Error::forInternalError(self::INTERNAL_ERROR_MESSAGE, $id), null);
+                $this->sendResponse($transport, Error::forInternalError(self::INTERNAL_ERROR_MESSAGE, $id), null, ['status_code' => 500]);
             } catch (\Throwable $e) {
                 $this->logger->error(\sprintf('Failed to send internal error response: %s', $e->getMessage()), ['exception' => $e]);
             }
@@ -160,8 +186,6 @@ class Protocol
      * Returns null when the input carries no request at all, in which case it consists of
      * notifications and client responses only, and JSON-RPC forbids answering it: an error
      * under a response's id would read as the answer to the client's own request of that id.
-     * A batch resolves to the empty id because its failure cannot be attributed to one of
-     * its requests.
      */
     private static function findResponseId(string $input) : string|int|null
     {
@@ -173,40 +197,49 @@ class Protocol
         if (!\is_array($data)) {
             return null;
         }
-        if (!array_is_list($data)) {
-            $id = $data['id'] ?? null;
-            return isset($data['method']) && (\is_string($id) || \is_int($id)) ? $id : null;
-        }
-        foreach ($data as $message) {
-            if (\is_array($message) && isset($message['id'], $message['method'])) {
-                return '';
-            }
-        }
-        return null;
+        $id = $data['id'] ?? null;
+        return isset($data['method']) && (\is_string($id) || \is_int($id)) ? $id : null;
     }
     /**
      * @param TransportInterface<mixed> $transport
      */
-    private function doProcessInput(TransportInterface $transport, string $input, ?Uuid $sessionId, ?AccessToken $accessToken) : void
+    private function doProcessInput(TransportInterface $transport, string $input, ?Uuid $sessionId, ?AccessToken $accessToken, ?string $principal) : void
     {
         $this->logger->info('Received message to process.');
         $this->logger->debug('Received message payload.', ['message' => $input]);
         $this->sessionManager->gc();
         try {
-            $messages = $this->messageFactory->create($input);
+            $message = $this->messageFactory->create($input);
         } catch (\JsonException $e) {
             $this->logger->warning('Failed to decode json message.', ['exception' => $e]);
             $error = Error::forParseError($e->getMessage());
-            $this->sendResponse($transport, $error, null);
+            // The status keeps a refusal from carrying the queue of a session nobody checked yet, here and below.
+            $this->sendResponse($transport, $error, null, ['status_code' => 400]);
             return;
+        } catch (InvalidInputMessageException $e) {
+            // Answered within the session like any other message, after it was resolved.
+            $message = $e;
         }
         // Taken before the session is read and held until it is saved, so no other request of
-        // the session reads a state this one is about to replace. A session created here for
-        // an `initialize` is not known to anyone else yet and needs no lock, and an unknown
-        // session id is refused by resolveSession() without one; the session is looked up
-        // again under the lock, as it may have ended while this request waited.
-        $takesLock = null !== $sessionId && null !== $this->sessionLock && $this->sessionManager->exists($sessionId);
+        // the session reads a state this one is about to replace. An `initialize` never reads an
+        // existing session and an unknown session id is refused by resolveSession(), so neither
+        // needs the lock. The session is looked up again under the lock, as it may have ended
+        // while this request waited.
+        $takesLock = null !== $sessionId && null !== $this->sessionLock && !$message instanceof InitializeRequest && $this->sessionManager->exists($sessionId);
         if ($takesLock) {
+            // Who opened the session is checked before waiting for the lock too, so that another
+            // principal can neither tell the session is busy nor keep it busy.
+            try {
+                $session = $this->sessionManager->createWithId($sessionId);
+                $serves = $this->servesPrincipal($session, $principal);
+            } catch (SessionStoreException $e) {
+                $this->refuseUnavailableStore($transport, $sessionId, self::findResponseId($input), $e);
+                return;
+            }
+            if (!$serves) {
+                $this->refuseOtherPrincipal($transport, $session);
+                return;
+            }
             try {
                 $refusal = $this->acquireSessionLock($sessionId) ? null : Error::forServerError(self::SESSION_BUSY_MESSAGE, self::findResponseId($input));
             } catch (SessionLockException) {
@@ -218,7 +251,7 @@ class Protocol
             }
         }
         try {
-            $this->handleMessages($transport, $sessionId, $messages, $accessToken);
+            $this->handleMessage($transport, $sessionId, $message, $accessToken, $principal);
         } finally {
             if ($takesLock) {
                 $this->releaseSessionLock($sessionId);
@@ -227,34 +260,33 @@ class Protocol
     }
     /**
      * @param TransportInterface<mixed> $transport
-     * @param array<int, mixed>         $messages
      */
-    private function handleMessages(TransportInterface $transport, ?Uuid $sessionId, array $messages, ?AccessToken $accessToken) : void
+    private function handleMessage(TransportInterface $transport, ?Uuid $sessionId, MessageInterface|InvalidInputMessageException $message, ?AccessToken $accessToken, ?string $principal) : void
     {
-        $session = $this->resolveSession($transport, $sessionId, $messages);
+        $session = $this->resolveSession($transport, $sessionId, $message, $principal);
         if (null === $session) {
             return;
         }
-        foreach ($messages as $message) {
-            // Guarded per message so one faulty message cannot suppress the rest of a batch.
-            try {
-                if ($message instanceof InvalidInputMessageException) {
-                    $this->handleInvalidMessage($transport, $message, $session);
-                } elseif ($message instanceof Request) {
-                    $this->handleRequest($transport, $message, $session, $accessToken);
-                } elseif ($message instanceof Response || $message instanceof Error) {
-                    $this->handleResponse($message, $session);
-                } elseif ($message instanceof Notification) {
-                    $this->handleNotification($message, $session);
-                }
-            } catch (\Throwable $e) {
-                $this->logger->error(\sprintf('Uncaught exception while handling message: %s', $e->getMessage()), ['exception' => $e]);
-                // Only a request may be answered; a notification or a response must not produce one.
-                if ($message instanceof Request) {
-                    $error = Error::forInternalError(self::INTERNAL_ERROR_MESSAGE, $message->getId());
-                    $this->sendResponse($transport, $error, $session);
-                }
+        try {
+            if ($message instanceof InvalidInputMessageException) {
+                $this->handleInvalidMessage($transport, $message, $session);
+            } elseif ($message instanceof Request) {
+                $this->handleRequest($transport, $message, $session, $accessToken);
+            } elseif ($message instanceof Response || $message instanceof Error) {
+                $this->handleResponse($message, $session);
+            } elseif ($message instanceof Notification) {
+                $this->handleNotification($message, $session);
             }
+        } catch (\Throwable $e) {
+            $this->logger->error(\sprintf('Uncaught exception while handling message: %s', $e->getMessage()), ['exception' => $e]);
+            // Only a request may be answered; a notification or a response must not produce one.
+            if ($message instanceof Request) {
+                $error = Error::forInternalError(self::INTERNAL_ERROR_MESSAGE, $message->getId());
+                $this->sendResponse($transport, $error, $session);
+            }
+        }
+        if ($session instanceof EphemeralSessionInterface) {
+            return;
         }
         try {
             $session->save();
@@ -267,12 +299,13 @@ class Protocol
      * Handle an invalid message from the transport.
      *
      * @param TransportInterface<mixed> $transport
+     * @param array<string, mixed>      $context
      */
-    private function handleInvalidMessage(TransportInterface $transport, InvalidInputMessageException $exception, SessionInterface $session) : void
+    private function handleInvalidMessage(TransportInterface $transport, InvalidInputMessageException $exception, ?SessionInterface $session, array $context = []) : void
     {
         $this->logger->warning('Failed to create message.', ['exception' => $exception]);
-        $error = Error::forInvalidRequest($exception->getMessage(), $exception->getRequestId());
-        $this->sendResponse($transport, $error, $session);
+        $error = $exception->isInvalidParams() ? Error::forInvalidParams($exception->getMessage(), $exception->getRequestId()) : Error::forInvalidRequest($exception->getMessage(), $exception->getRequestId());
+        $this->sendResponse($transport, $error, $session, $context);
     }
     /**
      * Dispatches an event through the event dispatcher if available.
@@ -318,6 +351,11 @@ class Protocol
         }
         $event = $this->dispatchEvent(new RequestEvent($request, $session));
         $request = $event->getRequest();
+        if ($session instanceof EphemeralSessionInterface && \in_array($request::class, self::SESSION_SCOPED_REQUESTS, \true)) {
+            $error = Error::forInternalError(\sprintf('"%s" needs a session, and this server runs without sessions.', $request::getMethod()), $request->getId());
+            $this->sendResponse($transport, $this->dispatchEvent(new ErrorEvent($error, $request, $session, null))->getError(), $session);
+            return;
+        }
         $handlerFound = \false;
         foreach ($this->requestHandlers as $handler) {
             if (!$handler->supports($request)) {
@@ -330,18 +368,26 @@ class Protocol
                 $dispatchResult = $this->dispatchResult(...);
                 $errorForThrowable = $this->errorForThrowable(...);
                 $saveResumedSession = $this->saveResumedSession(...);
+                // Weak: the fiber's state keeping this protocol alive segfaults PHP 8.1 when both are freed.
+                $protocol = \WeakReference::create($this);
                 /** @var bool $suspended set by reference once the fiber first suspended */
                 $suspended = \false;
                 // One fiber for the whole exchange: with the shim, the handler
                 // re-enters inside it each round rather than needing a new one.
                 // Handled in the fiber, as the transport resumes it outside the catch below.
                 /** @var McpFiber $fiber */
-                $fiber = new \Fiber(static function () use($handler, $request, $session, $shim, $codec, $dispatchResult, $errorForThrowable, $saveResumedSession, &$suspended) : Response|Error {
+                $fiber = HandlerFibers::create(static function () use($handler, $request, $session, $shim, $codec, $dispatchResult, $errorForThrowable, $saveResumedSession, &$suspended) : Response|Error {
                     try {
                         $result = $handler->handle($request, $session);
                         $result = $shim?->fulfill($result, $handler, $request, $session, $codec) ?? $result;
+                        if (HandlerFibers::isAbandoned()) {
+                            return $result;
+                        }
                         $result = $dispatchResult($result, $request, $session);
                     } catch (\Throwable $e) {
+                        if (HandlerFibers::isAbandoned()) {
+                            throw $e;
+                        }
                         $result = $errorForThrowable($e, $request, $session);
                     }
                     // A fiber that never suspended is saved by doProcessInput(); after a resume nothing else saves it.
@@ -349,8 +395,8 @@ class Protocol
                         $saveResumedSession($session);
                     }
                     return $result;
-                });
-                $result = $fiber->start();
+                }, $this->fiberScheduler, static fn(\Throwable $e): ?Error => $protocol->get()?->errorForThrowable($e, $request, $session), $this->logger, $this->fiberContext);
+                $result = HandlerFibers::start($fiber);
                 if ($fiber->isSuspended()) {
                     $beforeSuspension = $session->all();
                     $awaitedRequestId = null;
@@ -358,21 +404,26 @@ class Protocol
                     if ($result instanceof NotificationSuspension) {
                         $outgoing = $result->notification;
                     } elseif ($result instanceof RequestSuspension) {
+                        if ($session instanceof EphemeralSessionInterface) {
+                            throw new SessionRequiredException('Requests to the client need a session; configure one with Builder::setSession().');
+                        }
                         $awaitedRequestId = $this->registerRequest($result->request, $result->timeout, $session);
                         $outgoing = $result->request->withId($awaitedRequestId->toRfc4122());
                     }
                     // The transport resumes the fiber from what the session holds: it must
                     // not get the fiber if the request the fiber awaits was not stored. A
                     // later save must not store that request either, nobody would resume it.
-                    try {
-                        $saved = $session->save();
-                    } catch (\Throwable $e) {
-                        $session->hydrate($beforeSuspension);
-                        throw $e;
-                    }
-                    if (!$saved) {
-                        $session->hydrate($beforeSuspension);
-                        throw new RuntimeException('Failed to save the session of a suspended request.');
+                    if (!$session instanceof EphemeralSessionInterface) {
+                        try {
+                            $saved = $session->save();
+                        } catch (\Throwable $e) {
+                            $session->hydrate($beforeSuspension);
+                            throw $e;
+                        }
+                        if (!$saved) {
+                            $session->hydrate($beforeSuspension);
+                            throw new RuntimeException('Failed to save the session of a suspended request.');
+                        }
                     }
                     $suspended = \true;
                     $this->trackAwaitedRequest($fiber, $awaitedRequestId);
@@ -438,6 +489,7 @@ class Protocol
      */
     public function sendRequest(Request $request, int $timeout, SessionInterface $session) : Uuid
     {
+        self::assertQueueable($session);
         $requestId = $this->registerRequest($request, $timeout, $session);
         $this->queueOutgoing($request->withId($requestId->toRfc4122()), ['type' => 'request'], $session);
         return $requestId;
@@ -464,8 +516,18 @@ class Protocol
      */
     public function sendNotification(Notification $notification, SessionInterface $session) : void
     {
+        self::assertQueueable($session);
         $this->logger->info('Queueing server notification to client', ['method' => $notification::getMethod()]);
         $this->queueOutgoing($notification, ['type' => 'notification'], $session);
+    }
+    /**
+     * @throws SessionRequiredException for the session of a server without sessions, which has no stream to deliver queued messages on
+     */
+    private static function assertQueueable(SessionInterface $session) : void
+    {
+        if ($session instanceof EphemeralSessionInterface) {
+            throw new SessionRequiredException('Messages sent outside a request need a session; configure one with Builder::setSession().');
+        }
     }
     /**
      * Sends a response through the transport, on the exchange that carried its request.
@@ -708,6 +770,14 @@ class Protocol
         if ($yieldedValue->sessionId !== $sessionId->toRfc4122()) {
             $this->logger->warning('Fiber yielded payload with mismatched session ID.', ['payload_session_id' => $yieldedValue->sessionId, 'expected_session_id' => $sessionId->toRfc4122()]);
         }
+        // The fiber holds the only copy of its session, which is never stored.
+        if ($this->isSessionless($transport)) {
+            if ($yieldedValue instanceof RequestSuspension) {
+                throw new SessionRequiredException('Requests to the client need a session; configure one with Builder::setSession().');
+            }
+            $this->queueFiberOutgoing($transport, $yieldedValue->notification);
+            return null;
+        }
         // The message the fiber suspended on must be stored, so this waits for the lock; when it
         // cannot be had, the exception makes the transport resume the fiber with an error.
         $this->sessionLock?->acquire($sessionId);
@@ -800,6 +870,9 @@ class Protocol
             }
             return $this->dispatchEvent(new ErrorEvent($result, $request, $session, null))->getError();
         } catch (\Throwable $e) {
+            if (HandlerFibers::isAbandoned()) {
+                throw $e;
+            }
             return $this->errorForThrowable($e, $request, $session);
         }
     }
@@ -808,6 +881,9 @@ class Protocol
      */
     private function saveResumedSession(SessionInterface $session) : void
     {
+        if ($session instanceof EphemeralSessionInterface) {
+            return;
+        }
         $sessionId = $session->getId();
         $locked = \false;
         try {
@@ -830,9 +906,12 @@ class Protocol
     }
     private function errorForThrowable(\Throwable $e, Request $request, SessionInterface $session) : Error
     {
-        if ($e instanceof \InvalidArgumentException) {
+        if ($e instanceof \InvalidArgumentException && !$e instanceof ConfigurationException) {
             $this->logger->warning(\sprintf('Invalid argument: %s', $e->getMessage()), ['exception' => $e]);
             $error = Error::forInvalidParams($e->getMessage(), $request->getId());
+        } elseif ($e instanceof SessionRequiredException) {
+            $this->logger->error($e->getMessage(), ['exception' => $e]);
+            $error = Error::forInternalError($e->getMessage(), $request->getId());
         } else {
             $this->logger->error(\sprintf('Uncaught exception: %s', $e->getMessage()), ['exception' => $e]);
             $error = Error::forInternalError(self::INTERNAL_ERROR_MESSAGE, $request->getId());
@@ -846,90 +925,176 @@ class Protocol
         }
     }
     /**
-     * @param array<int, mixed> $messages
-     */
-    private function hasInitializeRequest(array $messages) : bool
-    {
-        foreach ($messages as $message) {
-            if ($message instanceof InitializeRequest) {
-                return \true;
-            }
-        }
-        return \false;
-    }
-    /**
      * Resolves and validates the session based on the request context.
      *
      * @param TransportInterface<mixed> $transport
      * @param Uuid|null                 $sessionId The session ID from the transport
-     * @param array<int,mixed>          $messages  The parsed messages
+     * @param string|null               $principal Who the messages were authenticated as
      */
-    private function resolveSession(TransportInterface $transport, ?Uuid $sessionId, array $messages) : ?SessionInterface
+    private function resolveSession(TransportInterface $transport, ?Uuid $sessionId, MessageInterface|InvalidInputMessageException $message, ?string $principal) : ?SessionInterface
     {
-        if ($this->hasInitializeRequest($messages)) {
-            // Spec: An initialize request must not be part of a batch.
-            if (\count($messages) > 1) {
-                $error = Error::forInvalidRequest('The "initialize" request MUST NOT be part of a batch.');
-                $this->sendResponse($transport, $error, null);
-                return null;
-            }
+        if ($message instanceof InitializeRequest) {
             // Spec: An initialize request must not have a session ID.
             if ($sessionId) {
                 $error = Error::forInvalidRequest('A session ID MUST NOT be sent with an "initialize" request.');
-                $this->sendResponse($transport, $error, null);
+                $this->sendResponse($transport, $error, null, ['status_code' => 400]);
                 return null;
             }
+            if ($this->isSessionless($transport)) {
+                return $this->createEphemeralSession($transport);
+            }
             $session = $this->sessionManager->create();
+            $session->set(self::SESSION_PRINCIPAL, self::fingerprint($principal));
             $this->logger->debug('Created new session for initialize', ['session_id' => $session->getId()->toRfc4122()]);
             $transport->setSessionId($session->getId());
             return $session;
         }
+        if ($this->isSessionless($transport)) {
+            return $this->createEphemeralSession($transport);
+        }
         if (!$sessionId) {
+            if ($message instanceof InvalidInputMessageException && $message->isInvalidParamsOf(InitializeRequest::getMethod())) {
+                $this->handleInvalidMessage($transport, $message, null, ['status_code' => 400]);
+                return null;
+            }
             // Echo the id so a client probing with `server/discover` can correlate the refusal.
-            $error = Error::forInvalidRequest('A valid session id is REQUIRED for non-initialize requests.', self::findRequestId($messages));
+            $error = Error::forInvalidRequest('A valid session id is REQUIRED for non-initialize requests.', self::findRequestId($message));
             $this->sendResponse($transport, $error, null, ['status_code' => 400]);
             return null;
         }
         try {
             $exists = $this->sessionManager->exists($sessionId);
         } catch (SessionStoreException $e) {
-            // Not a 404: the session may well exist, so the client should retry instead of re-initializing.
-            $this->logger->error('Session store is unavailable.', ['session_id' => $sessionId->toRfc4122(), 'exception' => $e]);
-            $error = Error::forInternalError('Session store is unavailable.', self::findRequestId($messages));
-            $this->sendResponse($transport, $error, null, ['status_code' => 503]);
+            $this->refuseUnavailableStore($transport, $sessionId, self::findRequestId($message), $e);
             return null;
         }
         if (!$exists) {
-            $error = Error::forInvalidRequest('Session not found or has expired.');
+            $error = Error::forInvalidRequest(self::SESSION_NOT_FOUND_MESSAGE);
             $this->sendResponse($transport, $error, null, ['status_code' => 404]);
             return null;
         }
-        return $this->sessionManager->createWithId($sessionId);
+        $session = $this->sessionManager->createWithId($sessionId);
+        try {
+            $serves = $this->servesPrincipal($session, $principal);
+        } catch (SessionStoreException $e) {
+            $this->refuseUnavailableStore($transport, $sessionId, self::findRequestId($message), $e);
+            return null;
+        }
+        if (!$serves) {
+            $this->refuseOtherPrincipal($transport, $session);
+            return null;
+        }
+        return $session;
     }
     /**
-     * The id of a single request, so a refusal of the whole input can be correlated with it.
+     * Without sessions, every handshake-era request over Streamable HTTP is served on a session of its own.
      *
-     * @param array<int,mixed> $messages
+     * @param TransportInterface<mixed>|null $transport
+     *
+     * @phpstan-assert-if-true StreamableHttpTransport $transport
      */
-    private static function findRequestId(array $messages) : string|int|null
+    private function isSessionless(?TransportInterface $transport) : bool
+    {
+        return $this->sessionless && $transport instanceof StreamableHttpTransport;
+    }
+    private function createEphemeralSession(StreamableHttpTransport $transport) : EphemeralSession
+    {
+        $session = new EphemeralSession();
+        // The revision the client negotiated on its `initialize`, as no session kept it.
+        $session->set('protocol_version', $transport->getHeaderProtocolVersion()->value);
+        return $session;
+    }
+    /**
+     * Whether the session serves the principal: the one that opened it, or no principal for a session opened without one.
+     *
+     * A session that does not record who opened it serves no one.
+     *
+     * @throws SessionStoreException when the store holds the session but fails to return it
+     */
+    private function servesPrincipal(SessionInterface $session, ?string $principal) : bool
+    {
+        if ($session->get(self::SESSION_PRINCIPAL, \false) === self::fingerprint($principal)) {
+            return \true;
+        }
+        if ($session->isUnreadable()) {
+            throw new SessionStoreException(\sprintf('Session "%s" could not be read.', $session->getId()->toRfc4122()));
+        }
+        return \false;
+    }
+    /**
+     * Not a 404: the session may well exist, so the client should retry instead of re-initializing.
+     *
+     * @param TransportInterface<mixed> $transport
+     */
+    private function refuseUnavailableStore(TransportInterface $transport, Uuid $sessionId, string|int|null $requestId, SessionStoreException $exception) : void
+    {
+        $this->logger->error('Session store is unavailable.', ['session_id' => $sessionId->toRfc4122(), 'exception' => $exception]);
+        $this->sendResponse($transport, Error::forInternalError('Session store is unavailable.', $requestId), null, ['status_code' => 503]);
+    }
+    /**
+     * @param TransportInterface<mixed> $transport
+     */
+    private function refuseOtherPrincipal(TransportInterface $transport, SessionInterface $session) : void
+    {
+        $this->logRefusal('a request', $session);
+        // Answered like an unknown session, so that another principal cannot tell the session exists.
+        $error = Error::forInvalidRequest(self::SESSION_NOT_FOUND_MESSAGE);
+        $this->sendResponse($transport, $error, null, ['status_code' => 404]);
+    }
+    private function logRefusal(string $what, SessionInterface $session) : void
+    {
+        $reason = $session->has(self::SESSION_PRINCIPAL) ? 'the session was opened by another principal.' : 'the session does not record who opened it, so it was cleared, is corrupt or predates the principal binding.';
+        $this->logger->warning(\sprintf('Refused %s: %s', $what, $reason), ['session_id' => $session->getId()->toRfc4122()]);
+    }
+    private static function fingerprint(?string $principal) : ?string
+    {
+        return null === $principal ? null : hash('sha256', $principal);
+    }
+    /**
+     * The id of a request, so a refusal of the input can be correlated with it.
+     */
+    private static function findRequestId(MessageInterface|InvalidInputMessageException $message) : string|int|null
     {
         return match (\true) {
-            1 !== \count($messages) => null,
-            $messages[0] instanceof Request => $messages[0]->getId(),
-            $messages[0] instanceof InvalidInputMessageException => $messages[0]->getRequestId(),
+            $message instanceof Request => $message->getId(),
+            $message instanceof InvalidInputMessageException => $message->getRequestId(),
             default => null,
         };
     }
     /**
-     * Destroy a specific session.
+     * Ends a session at the request of a client, which must be the principal that opened it.
+     *
+     * @return bool false when the session does not exist, or is another principal's
+     *
+     * @throws SessionStoreException when who opened the session cannot be established; the session is not ended
      */
-    public function destroySession(Uuid $sessionId) : void
+    private function endSession(Uuid $sessionId, ?string $principal = null) : bool
     {
+        $session = $this->sessionManager->createWithId($sessionId);
+        if ($this->sessionManager->exists($sessionId) && !$this->servesPrincipal($session, $principal)) {
+            $this->logRefusal('a DELETE', $session);
+            return \false;
+        }
+        return $this->destroySession($sessionId);
+    }
+    /**
+     * Destroy a specific session.
+     *
+     * @return bool false when the session does not exist
+     */
+    public function destroySession(Uuid $sessionId) : bool
+    {
+        try {
+            $exists = $this->sessionManager->exists($sessionId);
+        } catch (SessionStoreException) {
+            // The session may well exist, so it is not reported as unknown.
+            $exists = \true;
+        }
         // Destroyed even when a request of the session holds the lock past the timeout, or the
         // lock is unavailable: the client ended the session, and Session::save() does not write
         // back a session that was destroyed since it was read. An unknown session id has nothing to lock.
         try {
-            $locked = null !== $this->sessionLock && $this->sessionManager->exists($sessionId) && $this->acquireSessionLock($sessionId);
+            $locked = null !== $this->sessionLock && $exists && $this->acquireSessionLock($sessionId);
         } catch (SessionLockException) {
             $locked = \false;
         }
@@ -941,6 +1106,7 @@ class Protocol
             }
         }
         $this->logger->info('Session destroyed.', ['session_id' => $sessionId->toRfc4122()]);
+        return $exists;
     }
     /**
      * Returns false when another request holds the lock past the timeout, or right now when not waiting;

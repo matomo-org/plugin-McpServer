@@ -10,15 +10,15 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Logger\ClientLogger;
-use Matomo\Dependencies\McpServer\Mcp\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Server\Authorization\AccessToken;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Logger\ClientLogger;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\InputContext;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestStateCodec;
 /**
  * Context related to a single request. This includes information about the session and
@@ -54,7 +54,8 @@ final class RequestContext
      * The protocol revision this request is served under.
      *
      * Modern revisions declare it per request in `_meta`, handshake ones negotiate
-     * it once and keep it on the session. Neither is guaranteed to be present — a
+     * it once and keep it on the session, which a server without sessions fills from
+     * the `MCP-Protocol-Version` header. Neither is guaranteed to be present — a
      * transport may skip `initialize` entirely — so this falls back to the newest
      * handshake revision, whose rules hold for every revision below it too.
      */

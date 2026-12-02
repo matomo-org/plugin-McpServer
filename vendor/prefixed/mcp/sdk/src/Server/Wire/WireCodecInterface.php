@@ -19,8 +19,6 @@ namespace Matomo\Dependencies\McpServer\Mcp\Server\Wire;
  * modelled on the result classes, so one set of results can serve every
  * revision without older clients receiving vocabulary they have never seen.
  *
- * Keyed by era, not version: every revision through 2025-11-25 shares one.
- *
  * @author Christopher Hertel <mail@christopher-hertel.de>
  */
 interface WireCodecInterface
@@ -30,9 +28,8 @@ interface WireCodecInterface
      *
      * @param string               $method    the request method the result answers
      * @param array<string, mixed> $result    the neutral result body
-     * @param bool                 $cacheable whether this answer may carry caching hints at all — false for one
-     *                                        produced by a multi round-trip retry, whose inputs are not part of
-     *                                        any cache key
+     * @param bool                 $cacheable whether this answer may be cached — false for one produced by a
+     *                                        multi round-trip retry, whose inputs are not part of any cache key
      *
      * @return array<string, mixed>
      */

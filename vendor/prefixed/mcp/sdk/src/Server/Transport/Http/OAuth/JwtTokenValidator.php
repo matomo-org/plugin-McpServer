@@ -18,9 +18,10 @@ use Firebase\JWT\Key;
 use Firebase\JWT\SignatureInvalidException;
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17FactoryDiscovery;
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr18ClientDiscovery;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Authorization\AccessToken;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\JwksRefreshRateLimitException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RuntimeException;
 use Psr\Cache\CacheItemPoolInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Client\ClientExceptionInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Client\ClientInterface;
@@ -67,10 +68,10 @@ final class JwtTokenValidator implements AuthorizationTokenValidatorInterface
      *
      * Discovery happens on the first token, so an unreachable authorization server
      * does not break building the validator; a failed discovery is cached for a few
-     * seconds, rejecting tokens without retrying. Keys are refetched, rate limited, when a
+     * seconds, reporting validation as unavailable without retrying. Keys are refetched, rate limited, when a
      * token names an unknown key id, so key rotation does not lock clients out until
      * the cache expires. Issuer and JWKS URI must use https, unless they point to a
-     * loopback host.
+     * loopback host (`localhost`, `*.localhost`, `127.0.0.0/8` or `::1`).
      *
      * @param string|list<string> $audience
      * @param list<string>        $algorithms
@@ -83,11 +84,12 @@ final class JwtTokenValidator implements AuthorizationTokenValidatorInterface
         $validator = new self($issuer, $audience, [], $algorithms, $scopeClaim, $tokenType, $leeway);
         $jwksUri = null;
         $keySets = [];
-        $validator->keysForAlgorithm = static function (string $algorithm) use($issuer, $cache, $httpClient, $requestFactory, &$jwksUri, &$keySets) : CachedKeySet {
+        $jwksClient = new RateLimitedJwksClient($httpClient, $cache);
+        $validator->keysForAlgorithm = static function (string $algorithm) use($issuer, $cache, $httpClient, $jwksClient, $requestFactory, &$jwksUri, &$keySets) : CachedKeySet {
             $jwksUri ??= (new OidcDiscovery($cache, $httpClient, $requestFactory))->getJwksUri($issuer);
             // One set per algorithm, so a key without `alg` (as Entra publishes them) is
             // tagged with the token's - which already passed the allowlist.
-            return $keySets[$algorithm] ??= new CachedKeySet($jwksUri, $httpClient, $requestFactory, $cache, 3600, \true, $algorithm);
+            return $keySets[$algorithm] ??= new CachedKeySet($jwksUri, $jwksClient, $requestFactory, $cache, 3600, \false, $algorithm);
         };
         return $validator;
     }
@@ -110,9 +112,27 @@ final class JwtTokenValidator implements AuthorizationTokenValidatorInterface
         // Resolved up front, as discovery and JWKS refetches do I/O that must not run inside the leeway swap below.
         try {
             $keys = null === $this->keysForAlgorithm ? $this->keys : ($this->keysForAlgorithm)($header['alg']);
+        } catch (RuntimeException) {
+            return AuthorizationResult::unavailable(OidcDiscovery::FAILURE_TTL);
+        }
+        try {
             $key = $keys[$keyId] ?? null;
-        } catch (\OutOfBoundsException|\UnexpectedValueException|\InvalidArgumentException|\DomainException|ClientExceptionInterface|RuntimeException) {
-            // JWKS endpoint unreachable or malformed, or discovery failed.
+        } catch (JwksRefreshRateLimitException $e) {
+            return AuthorizationResult::unavailable($e->retryAfter);
+        } catch (ClientExceptionInterface) {
+            return AuthorizationResult::unavailable(OidcDiscovery::FAILURE_TTL);
+        } catch (\OutOfBoundsException) {
+            $key = null;
+        } catch (\DomainException) {
+            // php-jwt reports a single key of an unsupported curve or a malformed key this way.
+            $key = null;
+        } catch (\UnexpectedValueException|\InvalidArgumentException|RuntimeException) {
+            if ($keys instanceof CachedKeySet) {
+                return AuthorizationResult::unavailable(OidcDiscovery::FAILURE_TTL);
+            }
+            $key = null;
+        } catch (\TypeError) {
+            // php-jwt's CachedKeySet breaks its own `Key` return type on a key type or curve it does not support.
             $key = null;
         }
         if (!$key instanceof Key) {
@@ -189,6 +209,12 @@ final class JwtTokenValidator implements AuthorizationTokenValidatorInterface
         if (!\is_array($value)) {
             return [];
         }
-        return array_values(array_filter($value, static fn(mixed $scope): bool => \is_string($scope) && '' !== $scope));
+        $scopes = [];
+        foreach ($value as $scope) {
+            if (\is_string($scope) && '' !== $scope) {
+                $scopes[] = $scope;
+            }
+        }
+        return $scopes;
     }
 }

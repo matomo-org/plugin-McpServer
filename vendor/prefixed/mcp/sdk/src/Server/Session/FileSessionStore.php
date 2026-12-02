@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Session;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RuntimeException;
 use Matomo\Dependencies\McpServer\Mcp\Server\NativeClock;
 use Matomo\Dependencies\McpServer\Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -23,6 +23,7 @@ use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
  */
 class FileSessionStore implements SessionStoreInterface
 {
+    private const WINDOWS_MOVE_BUDGET_NS = 1000000000;
     public function __construct(private readonly string $directory, private readonly int $ttl = 3600, private readonly ClockInterface $clock = new NativeClock(), private readonly LoggerInterface $logger = new NullLogger())
     {
         if (!is_dir($this->directory) && !@mkdir($this->directory, 0775, \true) && !is_dir($this->directory)) {
@@ -35,13 +36,24 @@ class FileSessionStore implements SessionStoreInterface
     public function exists(Uuid $id) : bool
     {
         $path = $this->pathFor($id);
+        clearstatcache(\true, $path);
         if (!is_file($path)) {
             return \false;
         }
         $mtime = @filemtime($path) ?: 0;
-        return $this->clock->now()->getTimestamp() - $mtime <= $this->ttl;
+        if ($this->clock->now()->getTimestamp() - $mtime > $this->ttl) {
+            return \false;
+        }
+        if (0 === @filesize($path)) {
+            $this->logger->warning('Ignored an empty session file.', ['path' => $path]);
+            return \false;
+        }
+        return \true;
     }
-    public function read(Uuid $id) : string|false
+    /**
+     * @return string|false
+     */
+    public function read(Uuid $id) : string|bool
     {
         $path = $this->pathFor($id);
         if (!is_file($path)) {
@@ -73,15 +85,10 @@ class FileSessionStore implements SessionStoreInterface
             $this->logger->warning('Failed to write session file.', ['path' => $tmp, 'error' => error_get_last()['message'] ?? 'unknown']);
             return \false;
         }
-        // Atomic move
-        if (!@rename($tmp, $path)) {
-            // Fallback if rename fails cross-device
-            if (\false === @copy($tmp, $path)) {
-                $this->logger->warning('Failed to move session file into place.', ['path' => $path, 'error' => error_get_last()['message'] ?? 'unknown']);
-                @unlink($tmp);
-                return \false;
-            }
+        if (!$this->moveIntoPlace($tmp, $path)) {
+            $this->logger->warning('Failed to move session file into place.', ['path' => $path, 'error' => error_get_last()['message'] ?? 'unknown']);
             @unlink($tmp);
+            return \false;
         }
         @touch($path, $this->clock->now()->getTimestamp());
         return \true;
@@ -170,6 +177,21 @@ class FileSessionStore implements SessionStoreInterface
             flock($handle, \LOCK_UN);
             fclose($handle);
         }
+    }
+    private function moveIntoPlace(string $tmp, string $path) : bool
+    {
+        if ('Windows' !== \PHP_OS_FAMILY) {
+            return @rename($tmp, $path);
+        }
+        // Windows refuses to replace a file while anyone, even a reader, holds it open.
+        $deadline = hrtime(\true) + self::WINDOWS_MOVE_BUDGET_NS;
+        while (!@rename($tmp, $path)) {
+            if (hrtime(\true) >= $deadline) {
+                return \false;
+            }
+            usleep(1000);
+        }
+        return \true;
     }
     private function isTemporaryFile(string $entry) : bool
     {

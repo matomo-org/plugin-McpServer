@@ -10,39 +10,42 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Completion\ProviderInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\CachedDiscoverer;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\Discoverer;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\DiscovererInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\SchemaGeneratorInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\SchemaValidator;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\Container;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ElementReference;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\Loader\ChainLoader;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\Loader\DiscoveryLoader;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\Loader\ExplicitElementLoader;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\Loader\LoaderInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\Loader\ReflectedElementLoader;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandler;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandlerInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\LogicException;
-use Matomo\Dependencies\McpServer\Mcp\JsonRpc\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Annotations;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Extension\AbstractExtension;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Extension\ExtensionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Icon;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Implementation;
+use Matomo\Dependencies\McpServer\Mcp\Schema\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Prompt;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Request\DiscoverRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ResourceDefinition;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ResourceTemplate;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ServerCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ToolAnnotations;
-use Matomo\Dependencies\McpServer\Mcp\Server;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Completion\ProviderInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Discovery\CachedDiscoverer;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Discovery\Discoverer;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Discovery\DiscovererInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Discovery\SchemaGeneratorInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Discovery\SchemaValidator;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\Container;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ElementReference;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\Loader\ChainLoader;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\Loader\DiscoveryLoader;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\Loader\ExplicitElementLoader;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\Loader\LoaderInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\Loader\ReflectedElementLoader;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandler;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\LogicException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Extension\ServerExtensionInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\FiberContextInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\FiberSchedulerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\ElementHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Notification\NotificationHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\PromptHandlerInterface;
@@ -57,20 +60,22 @@ use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionLockInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionManager;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionManagerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionStoreInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestStateBinderInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestStateCodec;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\StandardHeaderValidator;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\StatelessProtocol;
 use Matomo\Dependencies\McpServer\Mcp\Server\Subscription\InMemoryNotificationBus;
 use Matomo\Dependencies\McpServer\Mcp\Server\Subscription\NotificationBusInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Subscription\Psr16NotificationBus;
+use Matomo\Dependencies\McpServer\Mcp\Server\Subscription\Psr6NotificationBus;
 use Matomo\Dependencies\McpServer\Mcp\Server\Subscription\PublishingEventDispatcher;
 use Matomo\Dependencies\McpServer\Mcp\Server\Wire\CachePolicy;
+use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Psr\SimpleCache\CacheInterface;
-use Symfony\Component\Finder\Finder;
 /**
  * @phpstan-import-type Handler from ElementReference
  *
@@ -79,6 +84,7 @@ use Symfony\Component\Finder\Finder;
  *     eventDispatcher: ?EventDispatcherInterface,
  *     configuration: Configuration,
  *     messageFactory: MessageFactory,
+ *     modernMessageFactory: MessageFactory,
  *     sessionManager: SessionManagerInterface,
  *     registry: RegistryInterface,
  *     requestHandlers: list<RequestHandlerInterface<mixed>>,
@@ -93,7 +99,7 @@ final class Builder
     private RegistryInterface $registry;
     private ?SubscriptionManagerInterface $subscriptionManager = null;
     private ?LoggerInterface $logger = null;
-    private ?CacheInterface $discoveryCache = null;
+    private CacheInterface|CacheItemPoolInterface|null $discoveryCache = null;
     private ?EventDispatcherInterface $eventDispatcher = null;
     private ?ContainerInterface $container = null;
     private ?SchemaGeneratorInterface $schemaGenerator = null;
@@ -111,12 +117,16 @@ final class Builder
     private ?CachePolicy $cachePolicy = null;
     private ?NotificationBusInterface $notificationBus = null;
     private float $subscriptionLifetime = 30.0;
+    private ?FiberSchedulerInterface $fiberScheduler = null;
+    private ?FiberContextInterface $fiberContext = null;
     /** @var array<string, string> RPC method to the extension identifier defining it */
     private array $extensionMethods = [];
     /** @var list<class-string<\Mcp\Schema\JsonRpc\Request>|class-string<\Mcp\Schema\JsonRpc\Notification>> */
     private array $extensionMessages = [];
-    private ?string $requestStateKey = null;
+    /** @var string|list<string>|null */
+    private string|array|null $requestStateKey = null;
     private int $requestStateTtl = 600;
+    private ?RequestStateBinderInterface $requestStateBinder = null;
     /**
      * @var array<int, RequestHandlerInterface<mixed>>
      */
@@ -224,6 +234,7 @@ final class Builder
     private bool $inputRequiredShim = \true;
     private int $inputRequiredRounds = InputRequiredShim::DEFAULT_MAX_ROUNDS;
     private int $inputRequiredTimeout = InputRequiredShim::DEFAULT_ROUND_TIMEOUT;
+    private bool $sessions = \false;
     /**
      * @see self::assemble() for why this is memoized
      *
@@ -250,7 +261,8 @@ final class Builder
      * the publisher and the stream share a process.
      * {@see InMemoryNotificationBus} is correct for stdio and persistent
      * runtimes; under PHP-FPM, where they are different workers, use
-     * {@see Psr16NotificationBus} or an implementation over your own broker.
+     * {@see Psr6NotificationBus}, {@see Psr16NotificationBus} or an
+     * implementation over your own broker.
      *
      * With the built-in registry, registry changes are published automatically,
      * with or without an event dispatcher, and `listChanged` is announced. A
@@ -270,13 +282,37 @@ final class Builder
      * server closes it gracefully.
      *
      * The real ceiling is the runtime's: under PHP-FPM a stream cannot outlive
-     * `max_execution_time`, and a value above it buys a killed worker instead
-     * of a longer subscription. Pass `0` for "until the client or the runtime
-     * ends it", which is what a persistent runtime wants.
+     * `request_terminate_timeout` once that is set, and a value above it buys a
+     * killed worker instead of a longer subscription. `max_execution_time`
+     * counts CPU time in a non-thread-safe build on Linux and does not end a
+     * waiting stream; a thread-safe build counts elapsed time, by default since
+     * PHP 8.3, and does. Pass `0` for "until the client or the runtime ends
+     * it", which is what a persistent runtime wants.
      */
     public function setSubscriptionLifetime(float $seconds) : self
     {
         $this->subscriptionLifetime = max(0.0, $seconds);
+        return $this;
+    }
+    /**
+     * Sets the runtime that may suspend a request handler's fiber besides the server: an event loop.
+     *
+     * The server runs every request handler in a fiber, to let it wait on the client. Under an event
+     * loop — Revolt (AMPHP), ReactPHP's async — a handler awaiting I/O suspends that fiber for the loop:
+     * the server then waits through this scheduler until the handler suspends for the server again or
+     * returns, instead of resuming the fiber itself. Without one, such a handler fails the request.
+     */
+    public function setFiberScheduler(FiberSchedulerInterface $scheduler) : self
+    {
+        $this->fiberScheduler = $scheduler;
+        return $this;
+    }
+    /**
+     * Carries execution context, e.g. the active OpenTelemetry context, into the fibers request handlers run in.
+     */
+    public function setFiberContext(FiberContextInterface $context) : self
+    {
+        $this->fiberContext = $context;
         return $this;
     }
     /**
@@ -307,13 +343,29 @@ final class Builder
      * The same key must reach every instance that might serve the retry, so a
      * per-process random value only works for a single-process deployment.
      *
-     * @param string $key at least 32 bytes
-     * @param int    $ttl how long a minted state stays valid, in seconds
+     * A list of keys is a key ring: the first key signs, every key verifies.
+     * To rotate across several instances, first add the new key behind the
+     * current one everywhere, `[$current, $new]`, so every instance accepts it
+     * before any signs with it. Then move it to the front, `[$new, $current]`,
+     * and remove the old key one TTL after the last instance stopped signing
+     * with it. See docs/handlers/input-required.md, "Rotating the key".
+     *
+     * A binder ties every state the modern era mints to the request it was
+     * minted for, e.g. {@see Stateless\OriginatingRequestBinder} to the
+     * principal, method and arguments: a state echoed on a request that binds
+     * to another value fails verification like a forged one. States minted
+     * before a binder was configured no longer verify, so adding one fails the
+     * multi round-trip calls in flight for at most the TTL.
+     *
+     * @param string|list<string>              $key    the signing key or key ring, each key at least 32 bytes
+     * @param int                              $ttl    how long a minted state stays valid, in seconds
+     * @param RequestStateBinderInterface|null $binder binds each state to its originating request
      */
-    public function setRequestState(string $key, int $ttl = 600) : self
+    public function setRequestState(string|array $key, int $ttl = 600, ?RequestStateBinderInterface $binder = null) : self
     {
         $this->requestStateKey = $key;
         $this->requestStateTtl = $ttl;
+        $this->requestStateBinder = $binder;
         return $this;
     }
     /**
@@ -352,8 +404,8 @@ final class Builder
      * `capabilities.extensions` during the initialize handshake.
      *
      * An extension also contributes the message classes its methods decode
-     * into and the handlers serving them, if any — see {@see AbstractExtension}
-     * for extensions that only announce a capability.
+     * into, and a {@see ServerExtensionInterface} the handlers serving them — see
+     * {@see AbstractExtension} for extensions that only announce a capability.
      *
      * @throws InvalidArgumentException if the identifier is not a valid `_meta` prefix
      * @throws LogicException           if the same extension is enabled more than once, or
@@ -382,8 +434,10 @@ final class Builder
                 // the extension *off* can say so instead of "no such method".
                 $this->extensionMethods[$method] = $id;
             }
-            foreach ($extension->getRequestHandlers() as $handler) {
-                $this->requestHandlers[] = $handler;
+            if ($extension instanceof ServerExtensionInterface) {
+                foreach ($extension->getRequestHandlers() as $handler) {
+                    $this->requestHandlers[] = $handler;
+                }
             }
         }
         return $this;
@@ -510,13 +564,19 @@ final class Builder
         return $this;
     }
     /**
-     * Configures the session layer.
+     * Turns on sessions for handshake-era clients over Streamable HTTP and configures them.
+     *
+     * Without it, these clients are served without sessions: `initialize` gets no `Mcp-Session-Id`,
+     * every later request runs on an {@see Session\EphemeralSession}, `GET` and `DELETE` get `405`,
+     * and what needs a session fails loud (see `docs/run/sessions.md`). Stdio keeps its one session
+     * in memory either way.
      *
      * @param int $gcProbability The numerator of the GC probability fraction (like PHP's session.gc_probability). Set to 0 to disable GC.
      * @param int $gcDivisor     The denominator of the GC probability fraction (like PHP's session.gc_divisor). Probability = gcProbability/gcDivisor.
      */
     public function setSession(?SessionStoreInterface $sessionStore = null, ?SessionManagerInterface $sessionManager = null, int $gcProbability = 1, int $gcDivisor = 100) : self
     {
+        $this->sessions = \true;
         $this->sessionStore = $sessionStore;
         $this->sessionManager = $sessionManager;
         $this->gcProbability = $gcProbability;
@@ -543,7 +603,7 @@ final class Builder
      * @param string[] $excludeDirs
      * @param string[] $namePatterns
      */
-    public function setDiscovery(string $basePath, array $scanDirs = ['.', 'src'], array $excludeDirs = [], ?CacheInterface $cache = null, array $namePatterns = DiscovererInterface::DEFAULT_NAME_PATERNS) : self
+    public function setDiscovery(string $basePath, array $scanDirs = ['.', 'src'], array $excludeDirs = [], CacheInterface|CacheItemPoolInterface|null $cache = null, array $namePatterns = DiscovererInterface::DEFAULT_NAME_PATERNS) : self
     {
         $this->discoveryBasePath = $basePath;
         $this->discoveryScanDirs = $scanDirs;
@@ -618,7 +678,7 @@ final class Builder
      * reflection of the handler.
      *
      * Mismatched pairings (e.g. a `Tool` with a `PromptHandlerInterface`) raise
-     * `Mcp\Exception\InvalidArgumentException`. Completion providers are only supported on
+     * `Mcp\Server\Exception\InvalidArgumentException`. Completion providers are only supported on
      * `Prompt` and `ResourceTemplate` definitions; supplying them with `Tool` or
      * `ResourceDefinition` raises the same exception.
      *
@@ -740,7 +800,7 @@ final class Builder
     public function build() : Server
     {
         $parts = $this->assemble();
-        $protocol = new Protocol(requestHandlers: $parts['requestHandlers'], notificationHandlers: $parts['notificationHandlers'], messageFactory: $parts['messageFactory'], sessionManager: $parts['sessionManager'], logger: $parts['logger'], eventDispatcher: $parts['eventDispatcher'], inputRequiredShim: $this->inputRequiredShim ? new InputRequiredShim($this->inputRequiredRounds, $this->inputRequiredTimeout, $parts['logger']) : null, requestStateCodec: $this->requestStateCodec(), sessionLock: $this->sessionLock);
+        $protocol = new Protocol(requestHandlers: $parts['requestHandlers'], notificationHandlers: $parts['notificationHandlers'], messageFactory: $parts['messageFactory'], sessionManager: $parts['sessionManager'], logger: $parts['logger'], eventDispatcher: $parts['eventDispatcher'], inputRequiredShim: $this->inputRequiredShim ? new InputRequiredShim($this->inputRequiredRounds, $this->inputRequiredTimeout, $parts['logger']) : null, requestStateCodec: $this->requestStateCodec(), sessionLock: $this->sessionLock, fiberScheduler: $this->fiberScheduler, fiberContext: $this->fiberContext, sessionless: !$this->sessions);
         $modernVersions = $this->modernVersions ?? ProtocolVersion::modernVersions();
         return new Server($protocol, $parts['logger'], [] === $modernVersions ? null : $this->buildStateless($modernVersions), $parts['configuration']->handshakeVersions());
     }
@@ -757,7 +817,16 @@ final class Builder
     public function buildStateless(array $supportedVersions = [ProtocolVersion::V2026_07_28]) : StatelessProtocol
     {
         $parts = $this->assemble();
-        return new StatelessProtocol(requestHandlers: $parts['requestHandlers'], messageFactory: $parts['messageFactory'], configuration: $parts['configuration'], supportedVersions: $supportedVersions, logger: $parts['logger'], subscriptionLifetime: $this->subscriptionLifetime, headerValidator: $this->headerValidation ? new StandardHeaderValidator($parts['registry']) : null, requestStateCodec: $this->requestStateCodec(), cachePolicy: $this->cachePolicy, notificationBus: $this->notificationBus, extensionMethods: $this->extensionMethods, eventDispatcher: $parts['eventDispatcher']);
+        $discovery = $parts['configuration'];
+        // Without a bus, `subscriptions/listen` delivers nothing; `resources/subscribe` only exists on the handshake.
+        if (null === $this->notificationBus && null === $this->serverCapabilities) {
+            $discovery = new Configuration($discovery->serverInfo, $discovery->capabilities->withoutResourcesSubscribe(), $discovery->paginationLimit, $discovery->instructions, $discovery->protocolVersion);
+        }
+        return new StatelessProtocol(requestHandlers: [
+            ...$parts['requestHandlers'],
+            // Last, so a custom handler supporting DiscoverRequest answers instead.
+            new Handler\Request\DiscoverHandler($discovery, $supportedVersions),
+        ], messageFactory: $parts['modernMessageFactory'], configuration: $parts['configuration'], supportedVersions: $supportedVersions, logger: $parts['logger'], subscriptionLifetime: $this->subscriptionLifetime, headerValidator: $this->headerValidation ? new StandardHeaderValidator($parts['registry']) : null, requestStateCodec: $this->requestStateCodec(), cachePolicy: $this->cachePolicy, notificationBus: $this->notificationBus, extensionMethods: $this->extensionMethods, eventDispatcher: $parts['eventDispatcher'], requestStateBinder: $this->requestStateBinder, fiberScheduler: $this->fiberScheduler, fiberContext: $this->fiberContext);
     }
     /**
      * Resolves the builder's configuration into the parts both lifecycles need.
@@ -788,12 +857,8 @@ final class Builder
         // DiscoveryLoader's identity check then preserves them against same-name discovered entries.
         $loaders = [...$this->loaders, new ExplicitElementLoader($this->explicitTools, $this->explicitResources, $this->explicitResourceTemplates, $this->explicitPrompts), new ReflectedElementLoader($this->tools, $this->resources, $this->resourceTemplates, $this->prompts, $logger, $this->schemaGenerator)];
         if (null !== $this->discoveryBasePath) {
-            if (null !== $this->discoverer || class_exists(Finder::class)) {
-                $discoverer = $this->discoverer ?? $this->createDiscoverer($logger);
-                $loaders[] = new DiscoveryLoader($this->discoveryBasePath, $this->discoveryScanDirs, $this->discoveryExcludeDirs, $discoverer, $this->discoveryNamePatterns, $logger);
-            } else {
-                $logger->warning('File-based discovery requires symfony/finder. Skipping automatic discovery. Run: composer require symfony/finder');
-            }
+            $discoverer = $this->discoverer ?? $this->createDiscoverer($logger);
+            $loaders[] = new DiscoveryLoader($this->discoveryBasePath, $this->discoveryScanDirs, $this->discoveryExcludeDirs, $discoverer, $this->discoveryNamePatterns, $logger);
         }
         $chainLoader = new ChainLoader($loaders);
         if ($this->hasCustomRegistry) {
@@ -814,6 +879,8 @@ final class Builder
             $eagerlyLoaded = !$this->lazyLoading;
         }
         $messageFactory = MessageFactory::make(additional: $this->extensionMessages);
+        // `server/discover` exists in the modern era only.
+        $modernMessageFactory = MessageFactory::make(additional: [...$this->extensionMessages, DiscoverRequest::class]);
         $capabilities = $this->serverCapabilities ?? $this->detectCapabilities($registry, $eagerlyLoaded);
         // Extensions enabled via enableExtension() are folded into caller-supplied
         // capabilities too, so setCapabilities() does not silently drop them.
@@ -828,7 +895,7 @@ final class Builder
         $referenceHandler = $this->referenceHandler ?? new ReferenceHandler($container);
         $requestHandlers = array_merge($this->requestHandlers, [new Handler\Request\CallToolHandler($registry, $referenceHandler, $logger, $this->schemaValidator), new Handler\Request\CompletionCompleteHandler($registry, $container, $logger), new Handler\Request\GetPromptHandler($registry, $referenceHandler, $logger), new Handler\Request\InitializeHandler($configuration), new Handler\Request\ListPromptsHandler($registry, $this->paginationLimit), new Handler\Request\ListResourcesHandler($registry, $this->paginationLimit), new Handler\Request\ListResourceTemplatesHandler($registry, $this->paginationLimit), new Handler\Request\ListToolsHandler($registry, $this->paginationLimit), new Handler\Request\PingHandler(), new Handler\Request\ReadResourceHandler($registry, $referenceHandler, $logger), new Handler\Request\ResourceSubscribeHandler($registry, $subscriptionManager, $logger), new Handler\Request\ResourceUnsubscribeHandler($registry, $subscriptionManager, $logger), new Handler\Request\SetLogLevelHandler()]);
         $notificationHandlers = array_merge($this->notificationHandlers, [new Handler\Notification\InitializedHandler()]);
-        return ['logger' => $logger, 'eventDispatcher' => $eventDispatcher, 'registry' => $registry, 'configuration' => $configuration, 'messageFactory' => $messageFactory, 'sessionManager' => $sessionManager, 'requestHandlers' => $requestHandlers, 'notificationHandlers' => $notificationHandlers];
+        return ['logger' => $logger, 'eventDispatcher' => $eventDispatcher, 'registry' => $registry, 'configuration' => $configuration, 'messageFactory' => $messageFactory, 'modernMessageFactory' => $modernMessageFactory, 'sessionManager' => $sessionManager, 'requestHandlers' => $requestHandlers, 'notificationHandlers' => $notificationHandlers];
     }
     /**
      * When loaded, capabilities are read from the registry. When deferred, reading it would force

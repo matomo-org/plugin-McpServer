@@ -10,9 +10,6 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\ClientException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\AudioContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\Content;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\ImageContent;
@@ -38,6 +35,12 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Result\ElicitResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\ListRootsResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ToolChoice;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ClientException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RuntimeException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\HandlerFibers;
+use Matomo\Dependencies\McpServer\Mcp\Server\Session\EphemeralSessionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Suspension\NotificationSuspension;
 use Matomo\Dependencies\McpServer\Mcp\Server\Suspension\RequestSuspension;
@@ -94,7 +97,7 @@ class ClientGateway
      */
     public function notify(Notification $notification) : void
     {
-        $result = \Fiber::suspend(new NotificationSuspension($notification, $this->session->getId()->toRfc4122()));
+        $result = HandlerFibers::suspend(new NotificationSuspension($notification, $this->session->getId()->toRfc4122()));
         if ($result instanceof Error) {
             throw new ClientException($result);
         }
@@ -103,7 +106,8 @@ class ClientGateway
      * Convenience method to send a logging notification to the client.
      *
      * Messages below the level the client set are dropped; without one, the
-     * level defaults to warning.
+     * level defaults to warning. Without sessions, `logging` is not offered, so
+     * all messages are dropped.
      *
      * @deprecated since protocol revision 2026-07-28 (SEP-2577), earliest removal 2027-07-28.
      *             Log to stderr (stdio) or use OpenTelemetry instead.
@@ -111,6 +115,10 @@ class ClientGateway
     public function log(LoggingLevel $level, mixed $data, ?string $logger = null) : void
     {
         trigger_deprecation('mcp/sdk', '0.8', 'MCP logging is deprecated since protocol revision 2026-07-28 (SEP-2577); log to stderr or use OpenTelemetry instead.');
+        // A server must not emit log messages without declaring `logging`.
+        if ($this->session instanceof EphemeralSessionInterface) {
+            return;
+        }
         $minimumLevel = LoggingLevel::tryFrom($this->session->get(Protocol::SESSION_LOGGING_LEVEL, '')) ?? LoggingLevel::Warning;
         if (!$level->isAtLeast($minimumLevel)) {
             return;
@@ -145,7 +153,8 @@ class ClientGateway
      *
      * @return CreateSamplingMessageResult The sampling response
      *
-     * @throws ClientException if the client request results in an error message
+     * @throws ClientException          if the client request results in an error message
+     * @throws SessionRequiredException if the server runs without sessions
      *
      * @deprecated since protocol revision 2026-07-28 (SEP-2577), earliest removal 2027-07-28.
      *             Integrate with an LLM provider's API directly instead.
@@ -194,7 +203,8 @@ class ClientGateway
      *
      * @return ElicitResult The elicitation response containing the user's action and any provided content
      *
-     * @throws ClientException if the client request results in an error message
+     * @throws ClientException          if the client request results in an error message
+     * @throws SessionRequiredException if the server runs without sessions
      */
     public function elicit(string $message, ElicitationSchema $requestedSchema, int $timeout = 120, ?string $key = null) : ElicitResult
     {
@@ -214,9 +224,11 @@ class ClientGateway
      *
      * @throws ClientException          if the client request results in an error message
      * @throws InvalidArgumentException if the client did not declare url-mode elicitation
+     * @throws SessionRequiredException if the server runs without sessions
      */
     public function elicitUrl(string $message, string $url, int $timeout = 120, ?string $key = null) : ElicitResult
     {
+        $this->assertClientCanBeAsked();
         // URL mode only exists from 2025-11-25 on, and only for clients declaring it
         if (!$this->supportsElicitationUrl()) {
             throw new InvalidArgumentException('The client did not declare the "elicitation.url" capability, so it cannot be sent a url-mode elicitation.');
@@ -234,7 +246,8 @@ class ClientGateway
      *
      * @return ListRootsResult The roots exposed by the client
      *
-     * @throws ClientException if the client request results in an error message
+     * @throws ClientException          if the client request results in an error message
+     * @throws SessionRequiredException if the server runs without sessions
      *
      * @deprecated since protocol revision 2026-07-28 (SEP-2577), earliest removal 2027-07-28.
      *             Pass directories or files through tool arguments, resource URIs or server
@@ -388,7 +401,8 @@ class ClientGateway
      *
      * @return Response<array<string, mixed>>|Error The client's response message
      *
-     * @throws RuntimeException If Fiber support is not available
+     * @throws RuntimeException         If Fiber support is not available
+     * @throws SessionRequiredException if the server runs without sessions
      *
      * @internal
      */
@@ -408,10 +422,22 @@ class ClientGateway
      */
     private function suspend(Request $request, int $timeout, ?string $key = null) : Response|Error
     {
-        $response = \Fiber::suspend(new RequestSuspension($request, $this->session->getId()->toRfc4122(), $timeout, $key));
+        $this->assertClientCanBeAsked();
+        $response = HandlerFibers::suspend(new RequestSuspension($request, $this->session->getId()->toRfc4122(), $timeout, $key));
         if (!$response instanceof Response && !$response instanceof Error) {
             throw new RuntimeException('Transport returned an unexpected payload; expected a Response or Error message.');
         }
         return $response;
+    }
+    /**
+     * The client answers in a POST of its own, which a server without sessions cannot match to the request waiting for it.
+     *
+     * @throws SessionRequiredException if the server runs without sessions
+     */
+    private function assertClientCanBeAsked() : void
+    {
+        if ($this->session instanceof EphemeralSessionInterface) {
+            throw new SessionRequiredException('Requests to the client need a session; configure one with Builder::setSession().');
+        }
     }
 }

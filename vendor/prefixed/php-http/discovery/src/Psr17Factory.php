@@ -188,7 +188,7 @@ class Psr17Factory implements RequestFactoryInterface, ResponseFactoryInterface,
             $uri = $uri->withHost($server['SERVER_NAME'] ?? $server['SERVER_ADDR'] ?? 'localhost');
         }
         if (!$hasPort && isset($server['SERVER_PORT'])) {
-            $uri = $uri->withPort($server['SERVER_PORT']);
+            $uri = $uri->withPort((int) $server['SERVER_PORT']);
         }
         $hasQuery = \false;
         if (isset($server['REQUEST_URI'])) {

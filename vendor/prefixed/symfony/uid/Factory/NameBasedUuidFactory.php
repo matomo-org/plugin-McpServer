@@ -15,12 +15,8 @@ use Matomo\Dependencies\McpServer\Symfony\Component\Uid\UuidV3;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\UuidV5;
 class NameBasedUuidFactory
 {
-    private string $class;
-    private Uuid $namespace;
-    public function __construct(string $class, Uuid $namespace)
+    public function __construct(private string $class, private Uuid $namespace)
     {
-        $this->class = $class;
-        $this->namespace = $namespace;
     }
     public function create(string $name) : UuidV5|UuidV3
     {

@@ -1,5 +1,9 @@
 ## Changelog
 
+### 6.2.0
+
+- Updated `mcp/sdk` to 0.10.
+
 ### 6.1.0
 
 - Updated `mcp/sdk` to 0.9.

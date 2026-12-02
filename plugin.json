@@ -1,11 +1,12 @@
 {
     "name": "McpServer",
     "description": "Connect Matomo to ChatGPT, Claude & MCP clients securely. Ask questions and get insights from your analytics instantly.",
-    "version": "6.1.0",
+    "version": "6.2.0",
     "theme": false,
     "wordpress-compatible": false,
     "require": {
-        "matomo": ">=6.0.0-b1,<7.0.0-b1"
+        "matomo": ">=6.0.0-b1,<7.0.0-b1",
+        "php": ">=8.1.0"
     },
     "authors": [
         {

@@ -10,27 +10,34 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Stateless;
 
-use Matomo\Dependencies\McpServer\Mcp\Event\ErrorEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\RequestEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\ResponseEvent;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidInputMessageException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\LogicException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequestMetaException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RequestStateException;
-use Matomo\Dependencies\McpServer\Mcp\JsonRpc\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidInputMessageException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\MissingRequestMetaException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\UnknownMethodException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
+use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\MessageInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Notification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
+use Matomo\Dependencies\McpServer\Mcp\Schema\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\LoggingMessageNotification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ElicitRequest;
-use Matomo\Dependencies\McpServer\Mcp\Schema\Result\DiscoverResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Wire\McpHeader;
 use Matomo\Dependencies\McpServer\Mcp\Server\Authorization\AccessToken;
 use Matomo\Dependencies\McpServer\Mcp\Server\Configuration;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ErrorEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\RequestEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ResponseEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ConfigurationException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\LogicException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RequestStateException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\FiberContextInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\FiberSchedulerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\HandlerFibers;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Protocol;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
@@ -94,7 +101,7 @@ final class StatelessProtocol
      * @param list<ProtocolVersion>                              $supportedVersions
      * @param array<string, string>                              $extensionMethods  RPC method to the extension identifier defining it
      */
-    public function __construct(private readonly iterable $requestHandlers, private readonly MessageFactory $messageFactory, private readonly Configuration $configuration, private readonly array $supportedVersions = [ProtocolVersion::V2026_07_28], private readonly LoggerInterface $logger = new NullLogger(), private readonly float $subscriptionLifetime = 30.0, ?WireCodecInterface $codec = null, private readonly ?StandardHeaderValidator $headerValidator = null, private readonly ?RequestStateCodec $requestStateCodec = null, ?CachePolicy $cachePolicy = null, private readonly ?NotificationBusInterface $notificationBus = null, private readonly array $extensionMethods = [], private readonly ?EventDispatcherInterface $eventDispatcher = null)
+    public function __construct(private readonly iterable $requestHandlers, private readonly MessageFactory $messageFactory, private readonly Configuration $configuration, private readonly array $supportedVersions = [ProtocolVersion::V2026_07_28], private readonly LoggerInterface $logger = new NullLogger(), private readonly float $subscriptionLifetime = 30.0, ?WireCodecInterface $codec = null, private readonly ?StandardHeaderValidator $headerValidator = null, private readonly ?RequestStateCodec $requestStateCodec = null, ?CachePolicy $cachePolicy = null, private readonly ?NotificationBusInterface $notificationBus = null, private readonly array $extensionMethods = [], private readonly ?EventDispatcherInterface $eventDispatcher = null, private readonly ?RequestStateBinderInterface $requestStateBinder = null, private readonly ?FiberSchedulerInterface $fiberScheduler = null, private readonly ?FiberContextInterface $fiberContext = null)
     {
         $this->codec = $codec ?? new Rev2026Codec($configuration->serverInfo, $cachePolicy);
         if (null === $this->headerValidator) {
@@ -171,12 +178,15 @@ final class StatelessProtocol
         // empty-string id.
         //
         // An absent id and an unreadable one are different messages: the first
-        // is a notification, the second a malformed request. JSON-RPC 2.0
-        // writes "no id" as an explicit null, so that counts as absent too.
-        $isNotification = !\array_key_exists('id', $decoded) || null === $decoded['id'];
+        // is a notification, the second a malformed request. That includes a
+        // null id, which MCP forbids for requests.
+        $isNotification = !\array_key_exists('id', $decoded);
         $id = $decoded['id'] ?? null;
         if (!\is_string($id) && !\is_int($id)) {
             $id = null;
+        }
+        if (MessageInterface::JSONRPC_VERSION !== ($decoded['jsonrpc'] ?? null)) {
+            return StatelessResult::error(Error::forInvalidRequest('A JSON-RPC message must carry "jsonrpc": "2.0".', $id), 400);
         }
         $method = $decoded['method'] ?? null;
         if (!\is_string($method) || '' === $method) {
@@ -212,16 +222,16 @@ final class StatelessProtocol
         if ($headerLayer && null !== ($headerError = $this->headerValidator?->validate($method, $params, $headers))) {
             return StatelessResult::error(Error::forHeaderMismatch($headerError, $id), 400);
         }
-        if (self::DISCOVER_METHOD === $method || self::LISTEN_METHOD === $method) {
-            if (self::DISCOVER_METHOD === $method) {
-                return $this->encode($method, $id, $this->discover());
-            }
-            return $this->listen($params, $id, paced: $headerLayer);
+        if (self::LISTEN_METHOD === $method) {
+            return $this->listen($params, $id, bounded: $headerLayer);
         }
         if (\in_array($method, self::REMOVED_METHODS, \true)) {
             return StatelessResult::error(Error::forMethodNotFound(\sprintf('Method "%s" does not exist in protocol version %s.', $method, $meta->protocolVersion), $id), 404);
         }
-        return $this->dispatch($method, $decoded, $meta, $id, !$headerLayer || self::acceptsEventStream($headers), $accessToken);
+        // `server/discover` reports what the server is, so it is answered with a
+        // plain result even to a client that would read a stream.
+        $wantsStream = self::DISCOVER_METHOD !== $method && (!$headerLayer || self::acceptsEventStream($headers));
+        return $this->dispatch($method, $params, $body, $meta, $id, $wantsStream, $accessToken);
     }
     /**
      * Answers a notification.
@@ -251,7 +261,7 @@ final class StatelessProtocol
      */
     private function checkVersion(RequestMeta $meta, array $headers, string|int|null $id, bool $headerLayer = \true) : ?StatelessResult
     {
-        $headerVersion = $this->header($headers, 'MCP-Protocol-Version');
+        $headerVersion = McpHeader::lookup($headers, 'MCP-Protocol-Version');
         // REQUIRED on every POST. The 2025-03-26 fallback for a header-less
         // request exists only for servers choosing to serve pre-2025-06-18
         // clients, which a modern-only endpoint is not.
@@ -274,28 +284,31 @@ final class StatelessProtocol
      * JSON-RPC id of this request, so there is none to mint.
      *
      * @param array<string, mixed>|null $params
-     * @param bool                      $paced  whether the stream sleeps between polls itself and ends after
-     *                                          the subscription lifetime, or its consumer paces it by how often
-     *                                          it asks for the next frame and ends it by dropping it
+     * @param bool                      $bounded whether the stream ends after the subscription lifetime, or only when its consumer
+     *                                           drops it; either way it yields null once per poll, and its consumer paces it
      */
-    private function listen(?array $params, string|int $id, bool $paced = \true) : StatelessResult
+    private function listen(?array $params, string|int $id, bool $bounded) : StatelessResult
     {
         $notifications = \is_array($params['notifications'] ?? null) ? $params['notifications'] : null;
-        $agreed = NotificationFilter::fromParams($notifications)->intersect($this->configuration->capabilities);
+        // Only the bus delivers anything on this stream.
+        $agreed = null === $this->notificationBus ? new NotificationFilter() : NotificationFilter::fromParams($notifications)->intersect($this->configuration->capabilities);
         $lifetime = $this->subscriptionLifetime;
         $bus = $this->notificationBus;
         $codec = $this->codec;
-        return StatelessResult::stream(static function () use($agreed, $id, $lifetime, $bus, $codec, $paced) : \Generator {
+        return StatelessResult::stream(static function () use($agreed, $id, $lifetime, $bus, $codec, $bounded) : \Generator {
             // MUST be the first message carrying this subscription's id, and
             // MUST precede any notification on it.
             (yield ['jsonrpc' => '2.0', 'method' => self::ACKNOWLEDGED_NOTIFICATION, 'params' => ['_meta' => [RequestMeta::SUBSCRIPTION_ID => $id], 'notifications' => (object) $agreed->toAcknowledgedArray()]]);
+            // Nothing agreed, nothing to deliver: end now instead of polling out the lifetime.
+            if ($agreed->isEmpty()) {
+                (yield self::listenComplete($codec, $id));
+                return;
+            }
             // From now, not from the beginning: a subscriber wants what happens
             // next, not a replay of the server's history.
             $cursor = $bus?->cursor() ?? 0;
-            // The tick is not optional: PHP spots a dropped peer by writing,
-            // and a sleeping loop would pin an FPM worker for the full lifetime.
-            // An unpaced stream is ended by its consumer, so it is not bounded.
-            $deadline = !$paced || 0.0 >= $lifetime ? \INF : microtime(\true) + $lifetime;
+            // The idle tick is not optional: its consumer spots a dropped peer by writing on it.
+            $deadline = !$bounded || 0.0 >= $lifetime ? \INF : microtime(\true) + $lifetime;
             while (microtime(\true) < $deadline) {
                 if (null !== $bus) {
                     [$notifications, $cursor] = $bus->since($cursor);
@@ -307,18 +320,18 @@ final class StatelessProtocol
                     }
                 }
                 (yield null);
-                if (!$paced) {
-                    continue;
-                }
-                if (connection_aborted()) {
-                    return;
-                }
-                usleep(250000);
             }
-            // Graceful closure (SHOULD), so the client can tell this from a
-            // dropped transport.
-            (yield ['jsonrpc' => '2.0', 'id' => $id, 'result' => $codec->encodeResult(self::LISTEN_METHOD, ['resultType' => 'complete', '_meta' => [RequestMeta::SUBSCRIPTION_ID => $id]], \false)]);
+            (yield self::listenComplete($codec, $id));
         });
+    }
+    /**
+     * Graceful closure (SHOULD), so the client can tell it from a dropped transport.
+     *
+     * @return array<string, mixed>
+     */
+    private static function listenComplete(WireCodecInterface $codec, string|int $id) : array
+    {
+        return ['jsonrpc' => '2.0', 'id' => $id, 'result' => $codec->encodeResult(self::LISTEN_METHOD, ['resultType' => 'complete', '_meta' => [RequestMeta::SUBSCRIPTION_ID => $id]], \false)];
     }
     /**
      * Every message on a listen stream carries the id of the subscription it
@@ -338,29 +351,21 @@ final class StatelessProtocol
         $frame['params'] = $params;
         return $frame;
     }
-    private function discover() : DiscoverResult
-    {
-        return new DiscoverResult($this->supportedVersions, $this->configuration->capabilities, $this->configuration->instructions);
-    }
     /**
-     * @param array<string, mixed> $decoded
+     * @param array<string, mixed>|null $params
      */
-    private function dispatch(string $method, array $decoded, RequestMeta $meta, string|int|null $id, bool $wantsStream = \false, ?AccessToken $accessToken = null) : StatelessResult
+    private function dispatch(string $method, ?array $params, string $body, RequestMeta $meta, string|int|null $id, bool $wantsStream = \false, ?AccessToken $accessToken = null) : StatelessResult
     {
         try {
-            $messages = $this->messageFactory->create(json_encode($decoded, \JSON_THROW_ON_ERROR));
+            $request = $this->messageFactory->create($body);
+        } catch (UnknownMethodException) {
+            return StatelessResult::error($this->unknownMethod($method, $id), 404);
+        } catch (InvalidInputMessageException $e) {
+            $error = $e->isInvalidParams() ? Error::forInvalidParams($e->getMessage(), $id) : Error::forInvalidRequest($e->getMessage(), $id);
+            return StatelessResult::error($error, 400);
         } catch (\Throwable $e) {
             $this->logger->warning('Rejected an unparseable modern-era request.', ['method' => $method, 'exception' => $e]);
             return StatelessResult::error($this->unknownMethod($method, $id), 404);
-        }
-        $request = $messages[0] ?? null;
-        // The factory hands back an exception object rather than throwing one,
-        // distinguishing a genuinely unknown method (-32601, the client should
-        // stop asking) from a known method the message could not otherwise be
-        // parsed into (-32600, the request itself is malformed).
-        if ($request instanceof InvalidInputMessageException) {
-            $unknownMethod = \sprintf('Unknown method "%s".', $method) === $request->getMessage();
-            return StatelessResult::error($unknownMethod ? $this->unknownMethod($method, $id) : Error::forInvalidRequest($request->getMessage(), $id), $unknownMethod ? 404 : 400);
         }
         if (!$request instanceof Request) {
             // Reachable only for a well-formed Response/Error object posted to
@@ -386,8 +391,20 @@ final class StatelessProtocol
         if (null !== $meta->logLevel) {
             $session->set(Protocol::SESSION_LOGGING_LEVEL, $meta->logLevel->value);
         }
+        // Bound to the request as it arrived, before a RequestEvent listener
+        // could change it: the retry has to bind to the same value.
+        $requestStateCodec = $this->requestStateCodec;
+        if (null !== $requestStateCodec && null !== $this->requestStateBinder) {
+            try {
+                $requestStateCodec = $requestStateCodec->withBinding($this->requestStateBinder->bind($request, $accessToken));
+            } catch (\Throwable $e) {
+                // Fails closed: an unbound codec would mint and accept states the binder is there to refuse.
+                $this->logger->error('The requestState binder failed on a modern-era request.', ['method' => $method, 'exception' => $e]);
+                return StatelessResult::error(Error::forInternalError(self::INTERNAL_ERROR_MESSAGE, $id), 500);
+            }
+        }
         try {
-            $input = $this->liftInputContext($decoded['params'] ?? null);
+            $input = $this->liftInputContext($params, $requestStateCodec);
         } catch (RequestStateException $e) {
             // Invalid params, not an authorization failure: the client only
             // echoes what it was given, and the reason stays out of the answer.
@@ -397,8 +414,8 @@ final class StatelessProtocol
         if (null !== $input) {
             $session->set(InputContext::class, $input);
         }
-        if (null !== $this->requestStateCodec) {
-            $session->set(RequestStateCodec::class, $this->requestStateCodec);
+        if (null !== $requestStateCodec) {
+            $session->set(RequestStateCodec::class, $requestStateCodec);
         }
         // What ClientGateway::progress() reads to find the progress token, and
         // the handshake era sets under the same key.
@@ -439,7 +456,12 @@ final class StatelessProtocol
             if (null !== ($capabilityError = $this->checkInputRequests($result->result, $meta, $method, $id))) {
                 return StatelessResult::error($this->dispatchError($capabilityError, $request, $session), 400);
             }
-            return $this->encode($method, $id, $this->dispatchResponse($result, $request, $session)->result, null === $input);
+            $response = $this->dispatchResponse($result, $request, $session);
+            try {
+                return $this->encode($method, $id, $response->result, null === $input);
+            } catch (\JsonException $e) {
+                return $this->toErrorResult($request, $session, $method, $id, $e);
+            }
         }
         return StatelessResult::error($this->dispatchError($this->unknownMethod($method, $id), $request, $session), 404);
     }
@@ -520,10 +542,12 @@ final class StatelessProtocol
      */
     private function run(RequestHandlerInterface $handler, Request $request, Session $session, RequestMeta $meta) : \Generator
     {
-        $fiber = new \Fiber(static fn(): mixed => $handler->handle($request, $session));
+        $fiber = HandlerFibers::create(static fn(): mixed => $handler->handle($request, $session), $this->fiberScheduler, logger: $this->logger, context: $this->fiberContext);
         $input = $session->get(InputContext::class);
-        $replay = new ElicitationReplay($input instanceof InputContext ? $input : null, $this->requestStateCodec);
-        $suspended = $fiber->start();
+        // The codec bound to this request, which dispatch() put on the session.
+        $codec = $session->get(RequestStateCodec::class);
+        $replay = new ElicitationReplay($input instanceof InputContext ? $input : null, $codec instanceof RequestStateCodec ? $codec : null);
+        $suspended = HandlerFibers::start($fiber);
         while (!$fiber->isTerminated()) {
             if (null !== ($elicitation = self::readElicitation($suspended))) {
                 [$named, $elicit] = $elicitation;
@@ -536,14 +560,14 @@ final class StatelessProtocol
                         return Error::forInternalError('The server could not carry its own state across a round of input.', $request->getId());
                     }
                 }
-                $suspended = $fiber->resume(new Response($request->getId(), $answer));
+                $suspended = HandlerFibers::resume($fiber, new Response($request->getId(), $answer));
                 continue;
             }
             $notification = $this->readNotification($suspended, $meta);
             if (null !== $notification) {
                 (yield $notification);
             }
-            $suspended = $fiber->resume(null);
+            $suspended = HandlerFibers::resume($fiber);
         }
         /** @var Response<ResultInterface>|Error $return */
         $return = $fiber->getReturn();
@@ -621,7 +645,13 @@ final class StatelessProtocol
             return;
         }
         $response = $this->dispatchResponse($result, $request, $session);
-        (yield ['jsonrpc' => '2.0', 'id' => $id, 'result' => $this->codec->encodeResult($method, (array) $response->result->jsonSerialize(), $cacheable)]);
+        try {
+            $encoded = StatelessResult::encodeFrame(['jsonrpc' => '2.0', 'id' => $id, 'result' => $this->codec->encodeResult($method, (array) $response->result->jsonSerialize(), $cacheable)]);
+        } catch (\JsonException $e) {
+            (yield $this->toErrorResult($request, $session, $method, $id, $e)->message?->jsonSerialize());
+            return;
+        }
+        (yield $encoded);
     }
     /**
      * Refuses to send an ask the client cannot answer.
@@ -673,7 +703,7 @@ final class StatelessProtocol
         if ($e instanceof MissingRequiredClientCapabilityException) {
             return StatelessResult::error($this->dispatchError(Error::forMissingRequiredClientCapability($e->getMessage(), $e->requiredCapabilities, $id), $request, $session, $e), 400);
         }
-        if ($e instanceof \InvalidArgumentException) {
+        if ($e instanceof \InvalidArgumentException && !$e instanceof ConfigurationException) {
             return StatelessResult::error($this->dispatchError(Error::forInvalidParams($e->getMessage(), $id), $request, $session, $e), 400);
         }
         if ($e instanceof LogicException) {
@@ -693,7 +723,7 @@ final class StatelessProtocol
      *
      * @throws RequestStateException when a state is present but does not verify
      */
-    private function liftInputContext(?array $params) : ?InputContext
+    private function liftInputContext(?array $params, ?RequestStateCodec $requestStateCodec) : ?InputContext
     {
         $responses = \is_array($params['inputResponses'] ?? null) ? $params['inputResponses'] : null;
         $state = \is_string($params['requestState'] ?? null) ? $params['requestState'] : null;
@@ -709,16 +739,18 @@ final class StatelessProtocol
         if (null !== $state) {
             // A server with no codec never minted a state, so this one cannot
             // have come from here.
-            if (null === $this->requestStateCodec) {
+            if (null === $requestStateCodec) {
                 throw new RequestStateException('mac');
             }
-            $payload = $this->requestStateCodec->verify($state);
+            $payload = $requestStateCodec->verify($state);
         }
         return new InputContext($responses ?? [], $payload);
     }
     /**
      * Runs a result through the wire codec. Passed as-is rather than via a
      * json round trip, which would turn a nested `{}` into `[]`.
+     *
+     * @throws \JsonException when the result cannot be encoded
      */
     private function encode(string $method, string|int $id, ResultInterface $result, bool $cacheable = \true) : StatelessResult
     {
@@ -741,12 +773,5 @@ final class StatelessProtocol
             }
         }
         return \false;
-    }
-    /**
-     * @param array<string, string> $headers
-     */
-    private function header(array $headers, string $name) : ?string
-    {
-        return InboundClassifier::header($headers, $name);
     }
 }

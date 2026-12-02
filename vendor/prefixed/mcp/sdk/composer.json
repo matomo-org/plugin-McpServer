@@ -18,13 +18,12 @@
         }
     ],
     "require": {
-        "php": "^8.1",
-        "ext-fileinfo": "*",
+        "php": "^8.2",
         "opis\/json-schema": "^2.4",
         "php-http\/discovery": "^1.20",
-        "phpdocumentor\/reflection-docblock": "^5.6 || ^6.0",
+        "phpdocumentor\/reflection-docblock": "^6.0",
         "psr\/clock": "^1.0",
-        "psr\/container": "^1.0 || ^2.0",
+        "psr\/container": "^1.1 || ^2.0",
         "psr\/event-dispatcher": "^1.0",
         "psr\/http-client": "^1.0",
         "psr\/http-factory": "^1.1",
@@ -35,15 +34,12 @@
         "symfony\/deprecation-contracts": "^2.5 || ^3.0",
         "symfony\/uid": "^5.4 || ^6.4 || ^7.3 || ^8.0"
     },
-    "suggest": {
-        "firebase\/php-jwt": "Required for the JwtTokenValidator.",
-        "psr\/cache-implementation": "Required for JwtTokenValidator::fromIssuer() to cache metadata and keys.",
-        "symfony\/finder": "Required for file-based discovery.",
-        "symfony\/lock": "Required for the SymfonyLockSessionLock."
-    },
     "require-dev": {
         "ext-openssl": "*",
+        "amphp\/amp": "^3.0",
+        "amphp\/http-server": "^3.3",
         "composer\/semver": "^3.0",
+        "deptrac\/deptrac": "^3.0",
         "firebase\/php-jwt": "^6.10 || ^7.0",
         "laminas\/laminas-httphandlerrunner": "^2.12",
         "nyholm\/psr7": "^1.8",
@@ -55,6 +51,10 @@
         "phpunit\/phpunit": "^10.5",
         "psr\/cache": "^1.0 || ^2.0 || ^3.0",
         "psr\/simple-cache": "^2.0 || ^3.0",
+        "react\/async": "^4.3",
+        "react\/http": "^1.11",
+        "react\/promise": "^3.0",
+        "revolt\/event-loop": "^1.0",
         "symfony\/cache": "^5.4 || ^6.4 || ^7.3 || ^8.0",
         "symfony\/console": "^5.4 || ^6.4 || ^7.3 || ^8.0",
         "symfony\/finder": "^5.4 || ^6.4 || ^7.3 || ^8.0",
@@ -78,7 +78,6 @@
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\CombinedRegistration\\": "examples\/server\/combined-registration\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\Elicitation\\": "examples\/server\/elicitation\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\ComplexToolSchema\\": "examples\/server\/complex-tool-schema\/",
-            "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\Conformance\\": "examples\/server\/conformance\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\CustomDependencies\\": "examples\/server\/custom-dependencies\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\CustomMethodHandlers\\": "examples\/server\/custom-method-handlers\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\DiscoveryCalculator\\": "examples\/server\/discovery-calculator\/",
@@ -88,11 +87,13 @@
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\McpApps\\": "examples\/server\/mcp-apps\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\OAuthKeycloak\\": "examples\/server\/oauth-keycloak\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\OAuthMicrosoft\\": "examples\/server\/oauth-microsoft\/",
+            "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\ReactPhp\\": "examples\/server\/reactphp\/",
+            "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\Revolt\\": "examples\/server\/revolt\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Example\\Server\\SchemaShowcase\\": "examples\/server\/schema-showcase\/",
             "Matomo\\Dependencies\\McpServer\\Mcp\\Tests\\": "tests\/"
         },
         "classmap": [
-            "tests\/Unit\/Capability\/Discovery\/Fixtures\/AlternativeFileNameToolHandler.class.inc"
+            "tests\/Unit\/Server\/Capability\/Discovery\/Fixtures\/AlternativeFileNameToolHandler.class.inc"
         ]
     },
     "config": {

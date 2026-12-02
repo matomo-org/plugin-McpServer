@@ -10,6 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Session;
 
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionStoreException;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 /**
  * @author Kyrian Obikwelu <koshnawaza@gmail.com>
@@ -45,7 +46,7 @@ interface SessionInterface extends \JsonSerializable
      */
     public function forget(string $key) : void;
     /**
-     * Remove all attributes from the session.
+     * Remove all attributes from the session, including who opened it: once saved, the session serves no one.
      */
     public function clear() : void;
     /**
@@ -59,6 +60,12 @@ interface SessionInterface extends \JsonSerializable
      * @return array<string, mixed>
      */
     public function all() : array;
+    /**
+     * Whether the store holds this session but failed to return it, unlike a session without attributes.
+     *
+     * @throws SessionStoreException if the store cannot be reached
+     */
+    public function isUnreadable() : bool;
     /**
      * Set all attributes of the session, typically for hydration.
      * This will overwrite existing attributes.

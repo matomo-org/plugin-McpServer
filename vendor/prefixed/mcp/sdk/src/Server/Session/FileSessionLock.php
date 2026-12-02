@@ -10,10 +10,10 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Session;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionLockException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionLockTimeoutException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RuntimeException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionLockException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionLockTimeoutException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;

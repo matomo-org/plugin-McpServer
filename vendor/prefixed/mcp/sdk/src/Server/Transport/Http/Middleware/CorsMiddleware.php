@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Transport\Http\Middleware;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Wire\McpHeader;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
@@ -50,7 +50,7 @@ final class CorsMiddleware implements MiddlewareInterface
      * @param list<string> $exposedHeaders   Headers advertised via `Access-Control-Expose-Headers`
      * @param bool         $allowCredentials Whether to emit `Access-Control-Allow-Credentials: true`. Incompatible with `allowedOrigins: ['*']` — combining them throws.
      */
-    public function __construct(private readonly array $allowedOrigins = [], array $allowedMethods = ['GET', 'POST', 'DELETE'], array $allowedHeaders = ['Accept', 'Authorization', 'Content-Type', 'Last-Event-ID', StreamableHttpTransport::PROTOCOL_VERSION_HEADER, StreamableHttpTransport::SESSION_HEADER, McpHeader::METHOD, McpHeader::NAME, McpHeader::PARAM_PREFIX . '*'], array $exposedHeaders = [StreamableHttpTransport::SESSION_HEADER, 'WWW-Authenticate'], private readonly bool $allowCredentials = \false)
+    public function __construct(private readonly array $allowedOrigins = [], array $allowedMethods = ['GET', 'POST', 'DELETE'], array $allowedHeaders = ['Accept', 'Authorization', 'Content-Type', 'Last-Event-ID', StreamableHttpTransport::PROTOCOL_VERSION_HEADER, StreamableHttpTransport::SESSION_HEADER, McpHeader::METHOD, McpHeader::NAME, McpHeader::PARAM_PREFIX . '*'], array $exposedHeaders = [StreamableHttpTransport::SESSION_HEADER, 'WWW-Authenticate', 'Retry-After'], private readonly bool $allowCredentials = \false)
     {
         $this->isWildcard = \in_array('*', $allowedOrigins, \true);
         if ($this->isWildcard && $allowCredentials) {

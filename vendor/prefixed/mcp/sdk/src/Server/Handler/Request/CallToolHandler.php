@@ -10,13 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\SchemaValidator;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandlerInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\ToolCallException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\ToolNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\StructuredContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
@@ -24,6 +19,14 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Discovery\SchemaValidator;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RegistryException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ToolCallException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ToolNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Server\RequestContext;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Psr\Log\LoggerInterface;
@@ -56,7 +59,7 @@ final class CallToolHandler implements RequestHandlerInterface
         \assert($request instanceof CallToolRequest);
         $toolName = $request->name;
         $arguments = $request->arguments;
-        $this->logger->debug('Executing tool', ['name' => $toolName, 'arguments' => $arguments]);
+        $this->logger->info('Calling tool', ['name' => $toolName]);
         try {
             $reference = $this->registry->getTool($toolName);
         } catch (ToolNotFoundException $e) {
@@ -66,12 +69,12 @@ final class CallToolHandler implements RequestHandlerInterface
             return Error::forInvalidParams($e->getMessage(), $request->getId());
         }
         $inputSchema = $reference->tool->inputSchema;
-        // Arguments are always a JSON object, but an empty one decodes to `[]`.
-        $validationErrors = $this->schemaValidator->validateAgainstJsonSchema([] === $arguments ? new \stdClass() : $arguments, $inputSchema);
+        $validationErrors = $this->schemaValidator->validateAgainstJsonSchema((object) $arguments, $inputSchema);
         if (!empty($validationErrors)) {
             $summaryMessage = "Invalid parameters for tool '{$toolName}': " . self::summarizeValidationErrors($validationErrors);
             return Error::forInvalidParams($summaryMessage, $request->getId(), ['validation_errors' => $validationErrors]);
         }
+        $this->logger->debug('Executing tool', ['name' => $toolName, 'arguments' => $arguments]);
         $arguments['_session'] = $session;
         $arguments['_request'] = $request;
         $context = new RequestContext($session, $request);
@@ -85,28 +88,36 @@ final class CallToolHandler implements RequestHandlerInterface
             $structuredContent = null;
             if (!$result instanceof CallToolResult) {
                 $structuredContent = $reference->extractStructuredContent($result, $protocolVersion);
-                if (null === $structuredContent && null !== $reference->tool->outputSchema) {
+                if (StructuredContent::Absent === $structuredContent && null !== $reference->tool->outputSchema) {
                     $this->logger->warning('Tool declares an "outputSchema" but returned a value that cannot be sent as "structuredContent"; the value is only carried in "content".', ['name' => $toolName, 'result_type' => get_debug_type($result)]);
                 }
-                $result = new CallToolResult($reference->formatResult($result), structuredContent: $structuredContent);
-            } elseif ($protocolVersion->requiresObjectStructuredContent() && null !== $result->structuredContent && !self::isJsonObject($result->structuredContent)) {
+                // SEP-2106: a primitive `structuredContent` needs its serialized JSON in `content`.
+                $content = null === $structuredContent || \is_scalar($structuredContent) ? [new TextContent(json_encode($structuredContent, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE))] : $reference->formatResult($result);
+                $result = new CallToolResult($content, structuredContent: $structuredContent);
+            } elseif ($protocolVersion->requiresObjectStructuredContent() && $result->hasStructuredContent() && !self::isJsonObject($result->structuredContent)) {
                 // A tool building its own `CallToolResult` bypasses the extraction
                 // rules on purpose, so the value is sent as it was set — but before
                 // SEP-2106 only a JSON object is valid here, whether the value is a
                 // list or a scalar, and clients may reject it.
                 $this->logger->warning('Tool returned a "CallToolResult" whose "structuredContent" is not a JSON object, which the negotiated protocol revision requires; sending it unchanged.', ['name' => $toolName, 'protocol_version' => $protocolVersion->value, 'structured_content_type' => get_debug_type($result->structuredContent)]);
             }
-            $this->logger->debug('Tool executed successfully', ['name' => $toolName, 'result_type' => \gettype($result), 'structured_content' => $structuredContent]);
+            $this->logger->debug('Tool executed successfully', ['name' => $toolName, 'result_type' => \gettype($result), 'structured_content' => StructuredContent::Absent === $structuredContent ? null : $structuredContent]);
             return new Response($request->getId(), $this->validateStructuredContent($reference->tool, $result) ?? $result);
         } catch (MissingRequiredClientCapabilityException $e) {
             // Not a tool failure — the request was unservable, and the client
             // needs to retry declaring the capability. Rendered as -32021.
+            throw $e;
+        } catch (SessionRequiredException $e) {
             throw $e;
         } catch (ToolCallException $e) {
             $this->logger->debug(\sprintf('Error while executing tool "%s": "%s".', $toolName, $e->getMessage()), ['tool' => $toolName, 'arguments' => $arguments, 'exception' => $e]);
             $errorContent = [new TextContent($e->getMessage())];
             return new Response($request->getId(), CallToolResult::error($errorContent));
         } catch (\Throwable $e) {
+            if ($e instanceof RegistryException && $e->isInvalidParams()) {
+                $this->logger->warning('Invalid arguments for tool', ['name' => $toolName, 'exception' => $e]);
+                return Error::forInvalidParams($e->getMessage(), $request->getId());
+            }
             $this->logger->error('Unhandled error during tool execution', ['name' => $toolName, 'exception' => $e]);
             return Error::forInternalError('Error while executing tool', $request->getId());
         }
@@ -121,10 +132,8 @@ final class CallToolHandler implements RequestHandlerInterface
      */
     private function validateStructuredContent(Tool $tool, CallToolResult $result) : ?CallToolResult
     {
-        // An error result carries a failure message, not the tool's declared output.
-        // A null `structuredContent` is absent from the wire, and the caller has
-        // already warned about it.
-        if (null === $tool->outputSchema || $result->isError || null === $result->structuredContent) {
+        // Error results carry a failure message rather than the declared output.
+        if (null === $tool->outputSchema || $result->isError || !$result->hasStructuredContent()) {
             return null;
         }
         // Validate the value as it is sent, incl. `JsonSerializable` and `{}` vs. `[]`.

@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Client\Transport;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\InvalidArgumentException;
 /**
  * Incremental parser for a text/event-stream body.
  *

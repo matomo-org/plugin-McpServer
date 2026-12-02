@@ -10,9 +10,9 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Subscription;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\JsonRpc\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Notification;
+use Matomo\Dependencies\McpServer\Mcp\Schema\MessageFactory;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Psr\SimpleCache\CacheInterface;
@@ -50,7 +50,8 @@ final class Psr16NotificationBus implements NotificationBusInterface
     {
         $sequence = $this->cursor();
         $this->cache->set($this->key((string) $sequence), json_encode($notification, \JSON_THROW_ON_ERROR), $this->ttl);
-        $this->cache->set($this->key(self::CURSOR_KEY), $sequence + 1, $this->ttl);
+        // No TTL, so that the cursors of subscribers stay valid when the bus goes quiet
+        $this->cache->set($this->key(self::CURSOR_KEY), $sequence + 1);
     }
     public function cursor() : int
     {
@@ -60,22 +61,34 @@ final class Psr16NotificationBus implements NotificationBusInterface
     public function since(int $cursor) : array
     {
         $head = $this->cursor();
+        if ($cursor > $head) {
+            // The counter was lost, evicted or cleared: whatever is there is new to this reader
+            $cursor = 0;
+        }
         // A reader that fell far behind reads what is still there, not
         // everything it missed.
         $from = max($cursor, $head - $this->backlog);
-        $found = [];
+        $keys = [];
         for ($sequence = $from; $sequence < $head; ++$sequence) {
-            $raw = $this->cache->get($this->key((string) $sequence));
+            $keys[$sequence] = $this->key((string) $sequence);
+        }
+        // getMultiple() may not yield in the order of the keys
+        $raws = [];
+        foreach ($this->cache->getMultiple($keys) as $key => $raw) {
+            $raws[$key] = $raw;
+        }
+        $found = [];
+        foreach ($keys as $sequence => $key) {
+            $raw = $raws[$key] ?? null;
             if (!\is_string($raw)) {
                 // Expired, or lost to a concurrent publisher taking the same
                 // number. Neither is worth failing the stream over.
                 continue;
             }
             try {
-                foreach ($this->messageFactory->create($raw) as $message) {
-                    if ($message instanceof Notification) {
-                        $found[] = $message;
-                    }
+                $message = $this->messageFactory->create($raw);
+                if ($message instanceof Notification) {
+                    $found[] = $message;
                 }
             } catch (\Throwable $e) {
                 $this->logger->warning('Dropped an unreadable notification from the bus.', ['sequence' => $sequence, 'exception' => $e]);

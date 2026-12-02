@@ -10,9 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Result;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
-use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ResultType;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ServerCapabilities;
 /**
