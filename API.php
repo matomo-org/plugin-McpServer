@@ -12,7 +12,7 @@ declare(strict_types=1);
 namespace Piwik\Plugins\McpServer;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException as McpInvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException as McpInvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;

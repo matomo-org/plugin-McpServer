@@ -11,13 +11,13 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\Support\Api;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\Content;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\Session;
 use Piwik\Log\LoggerInterface;

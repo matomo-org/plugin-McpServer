@@ -11,8 +11,8 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\Server;
 
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 
 /**
  * Who made one MCP request, as the {@see \Piwik\Plugins\McpServer\Contracts\Events\McpServerEvent}

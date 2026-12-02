@@ -12,7 +12,6 @@ declare(strict_types=1);
 namespace Piwik\Plugins\McpServer\tests\Framework;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
-use Matomo\Dependencies\McpServer\Mcp\JsonRpc\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
@@ -21,17 +20,18 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\MessageInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
+use Matomo\Dependencies\McpServer\Mcp\Schema\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\InitializeRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListToolsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\PingRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InitializeResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\ListToolsResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Wire\McpHeader;
-use Matomo\Dependencies\McpServer\Mcp\Server;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
+use Matomo\Dependencies\McpServer\Mcp\Server\Server;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
 use PHPUnit\Framework\Assert;
 use Piwik\Access;
@@ -237,11 +237,8 @@ final class McpTestHelper
     public static function decodeMessage(ResponseInterface $response): MessageInterface
     {
         $body = self::readBody($response);
-        $messages = MessageFactory::make()->create($body);
-        Assert::assertCount(1, $messages, 'Expected a single MCP response message.');
-        Assert::assertNotInstanceOf(\Throwable::class, $messages[0], 'Expected a valid MCP message.');
-
-        return $messages[0];
+        // Throws for anything but a single valid JSON-RPC message, which fails the calling test.
+        return MessageFactory::make()->create($body);
     }
 
     public static function getResponseBody(ResponseInterface $response): string

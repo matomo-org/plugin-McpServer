@@ -11,12 +11,6 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\SchemaValidator;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandlerInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ToolReference;
-use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\ToolNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
@@ -25,6 +19,12 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Discovery\SchemaValidator;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ToolReference;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ToolNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\RequestContext;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;

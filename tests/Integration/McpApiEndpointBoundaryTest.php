@@ -13,8 +13,8 @@ namespace Piwik\Plugins\McpServer\tests\Integration;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionStoreInterface;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 use Piwik\Access;

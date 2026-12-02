@@ -11,10 +11,6 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\Server;
 
-use Matomo\Dependencies\McpServer\Mcp\Event\ErrorEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\NotificationEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\RequestEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\ResponseEvent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\InitializedNotification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
@@ -22,6 +18,10 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Request\InitializeRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListToolsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ErrorEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\NotificationEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\RequestEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ResponseEvent;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Piwik\Log\LoggerInterface;
 use Piwik\Piwik;

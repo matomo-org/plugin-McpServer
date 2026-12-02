@@ -11,7 +11,6 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\tests\Integration\Server;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
@@ -20,11 +19,12 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\InitializedNotificatio
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListToolsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\PingRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
-use Matomo\Dependencies\McpServer\Mcp\Server;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Piwik\Config;
 use Piwik\Log\LoggerInterface;
 use Piwik\Piwik;
