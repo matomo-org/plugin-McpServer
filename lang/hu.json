@@ -27,6 +27,25 @@
         "ConnectNeedTokenAlternative": "Egy Matomo %1$stoken_auth%2$s, ha tokenalapú hitelesítéssel szeretne csatlakozni",
         "ConnectOAuth2HelpLink": "Ehhez az MCP-kiszolgálóhoz elérhető az OAuth2, mert a Matomo OAuth2 bővítmény telepítve és engedélyezve van. Ha még nincs OAuth2-kliense az MCP-klienséhez, először hozzon létre egyet az %1$sAdminisztráció -&gt; Platform -&gt; OAuth2-kliensek%2$s részben. Az OAuth2 lehetővé teszi külön kliens használatát, és részletesebb hozzáférés-szabályozást biztosíthat.",
         "ConnectOAuth2HelpNoPermission": "Ehhez az MCP-kiszolgálóhoz elérhető az OAuth2, mert a Matomo OAuth2 bővítmény telepítve és engedélyezve van. Ha még nincs OAuth2-kliense az MCP-klienséhez, kérjen meg egy Matomo-szuperfelhasználót, hogy hozzon létre Önnek egyet. Az OAuth2 lehetővé teszi külön kliens használatát, és részletesebb hozzáférés-szabályozást biztosíthat.",
-        "ConnectOAuth2Title": "Ajánlott: csatlakozás OAuth2-vel"
+        "ConnectOAuth2Title": "Ajánlott: csatlakozás OAuth2-vel",
+        "ConnectPageTitle": "Csatlakozás az MCP-kiszolgálóhoz",
+        "ConnectTokenAlternativeTitle": "Alternatíva: csatlakozás token_auth használatával",
+        "ConnectTokenTitle": "Matomo-token beszerzése",
+        "ConnectTroubleshooting400": "A kérés szerkezete vagy a végpont használata érvénytelen (például hibás végpontparaméterek).",
+        "ConnectTroubleshooting400Action": "Ellenőrizze újra a végpont URL-jét és azt, hogy a kliens érvényes MCP-kéréseket küld-e.",
+        "ConnectTroubleshooting401": "Hiányzó vagy érvénytelen hitelesítési token.",
+        "ConnectTroubleshooting401Action": "Ellenőrizze, hogy a %1$sAuthorization: Bearer &lt;token_auth&gt;%2$s fejlécet küldi-e, és a token aktív-e.",
+        "ConnectTroubleshooting401ActionOAuth2": "OAuth2 használatakor ellenőrizze, hogy a kliens sikeresen elvégezte-e az engedélyezést, és érvényes hozzáférési tokent küld-e. %1$stoken_auth%2$s használatakor ellenőrizze, hogy a %3$sAuthorization: Bearer &lt;token_auth&gt;%4$s fejlécet küldi-e, és a token aktív-e.",
+        "ConnectTroubleshooting401OAuth2": "Hiányzó vagy érvénytelen hitelesítő adatok.",
+        "ConnectTroubleshooting403": "Az MCP-kiszolgáló le van tiltva, vagy a hitelesített Matomo-felhasználó nem fér hozzá a kért adatokhoz.",
+        "ConnectTroubleshooting403Action": "Győződjön meg arról, hogy az MCP engedélyezett a Matomo-példányában. Ha már engedélyezett, ellenőrizze, hogy a token olyan felhasználóhoz tartozik-e, aki hozzáfér a kért webhelyhez vagy jelentésadatokhoz.",
+        "ConnectTroubleshootingTitle": "Hibaelhárítás",
+        "ConnectWhatYouNeedTitle": "Amire szüksége lesz",
+        "EnableMcpHelpConnectGuide": "%1$sMCP-kliens csatlakoztatása%2$s",
+        "EnableMcpHelpDataScope": "Az MCP-kiszolgálón keresztül ugyanazok az adatok érhetők el, mint a Matomo felhasználói felületén vagy a jelentéskészítési API-n keresztül, beleértve a nyers adatokat is, ha olyan funkciók, mint a látogatási napló, engedélyezettek.",
+        "EnableMcpHelpOAuth2ClientLink": "Ha kompatibilis MCP-kliensekkel OAuth2-t használ, az OAuth2-klienst az %1$sAdminisztráció -&gt; Platform -&gt; OAuth2-kliensek%2$s részben hozhatja létre vagy kezelheti.",
+        "EnableMcpHelpPolicy": "Engedélyezés előtt győződjön meg arról, hogy ez megfelel szervezete adatvédelmi szabályzatainak és az alkalmazandó előírásoknak. Előfordulhat, hogy az adatvédelmi tisztviselő (DPO) jóváhagyására vagy az adatvédelmi szabályzat frissítésére van szükség.",
+        "EnableMcpHelpPurpose": "Engedélyezze a Matomo MCP-kiszolgálót (Model Context Protocol), hogy AI-eszközök és asszisztensek analitikai háttérinformációkat érhessenek el a Matomo-példányából.",
+        "EnableMcpHelpUrl": "Az MCP URL-je: %1$s%2$s%3$s"
     }
 }
