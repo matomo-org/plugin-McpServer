@@ -40,9 +40,18 @@ class DbSessionStore implements SessionStoreInterface
         return $ttl ?? self::DEFAULT_TTL_SECONDS;
     }
 
+    /**
+     * Same existence rule as {@see read()} without fetching the data, since the SDK calls this
+     * before every save. Expired rows are left for {@see gc()}.
+     */
     public function exists(Uuid $id): bool
     {
-        return $this->read($id) !== false;
+        $sql = sprintf(
+            'SELECT 1 FROM `%s` WHERE id = ? AND login = ? AND expires_at > ? AND data IS NOT NULL',
+            $this->tableName,
+        );
+
+        return (bool) Db::fetchOne($sql, [$id->toRfc4122(), $this->resolveCurrentLogin(), time()]);
     }
 
     public function read(Uuid $id): string|false

@@ -13,9 +13,19 @@ namespace Piwik\Plugins\McpServer\Contracts\Events;
 
 /**
  * An MCP `tools/call` request completed: a client or internal bridge invoked a tool and received
- * a result. Transport/client metadata is optional because public HTTP calls get that context from
- * initialize events, while internal calls have no protocol handshake and self-describe here
- * ({@see $transport}, {@see $clientName}, {@see $clientVersion}) instead.
+ * a result or a protocol error.
+ *
+ * {@see $isError} is true for an error result and for a protocol error; {@see $errorCode} is the
+ * JSON-RPC code of a protocol error, which an internal bridge caller receives as an `isError` result.
+ *
+ * {@see $transport}, {@see $clientName} and {@see $clientVersion} are null in the handshake era,
+ * where the initialize event carries them, and `internal`, `Matomo` and the Matomo version for
+ * internal bridge calls. Otherwise they are client-declared and unvalidated, as is {@see $toolName}
+ * for an unknown tool: bound and escape them before logging, storing or rendering.
+ *
+ * {@see $protocolVersion} is the per-request revision on `2026-07-28` and the one negotiated at
+ * `initialize` in the handshake era. It is null for internal bridge calls and for sessions with no
+ * recorded negotiation, including those initialized before this plugin version.
  */
 final class McpToolCallEvent extends McpServerEvent
 {
@@ -28,6 +38,7 @@ final class McpToolCallEvent extends McpServerEvent
         public readonly ?string $transport = null,
         public readonly ?string $clientName = null,
         public readonly ?string $clientVersion = null,
+        public readonly ?string $protocolVersion = null,
     ) {
         parent::__construct(self::METHOD_TOOLS_CALL, $sessionId);
     }

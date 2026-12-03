@@ -14,6 +14,7 @@ namespace Piwik\Plugins\McpServer\tests\Integration;
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionStoreInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 use Piwik\Access;
@@ -437,6 +438,70 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
         self::assertSame('superuser-1', $error->id);
     }
 
+    public function testModernEraRequestWithMalformedClientInfoIsRejectedAsInvalidParams(): void
+    {
+        $this->setMcpEnabled(true);
+        Access::getInstance()->setSuperUserAccess(true);
+
+        $_GET['module'] = 'API';
+        $_GET['method'] = 'McpServer.mcp';
+        $_GET['format'] = 'mcp';
+
+        // `name` is required in clientInfo; the SDK throws while reading the declaration.
+        $params = ['_meta' => [RequestMeta::CLIENT_INFO => ['version' => '1.0.0']]];
+        $api = $this->createApiWithRequest($this->createRequest(
+            McpTestHelper::makeModernRequest('tools/list', $params, 'modern-bad-meta-1'),
+            'POST',
+            McpTestHelper::modernHeaders('tools/list', $params),
+        ));
+        $response = $api->mcp();
+        $error = McpTestHelper::decodeError($response);
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame(JsonRpcError::INVALID_PARAMS, $error->code);
+        self::assertSame(McpEndpointSpec::INVALID_PARAMS_ERROR, $error->message);
+        self::assertSame('modern-bad-meta-1', $error->id);
+    }
+
+    public function testRejectedModernEraClientInfoIsLoggedWithoutItsInput(): void
+    {
+        $this->setMcpEnabled(true);
+        Access::getInstance()->setSuperUserAccess(true);
+
+        $_GET['module'] = 'API';
+        $_GET['method'] = 'McpServer.mcp';
+        $_GET['format'] = 'mcp';
+
+        // The SDK quotes an invalid icon size verbatim in its exception message.
+        $clientInfo = [
+            'name' => 'client',
+            'version' => '1.0.0',
+            'icons' => [[
+                'src' => 'https://client.example/icon.png',
+                'sizes' => ["bad\nforged log line " . str_repeat('x', 1000)],
+            ]],
+        ];
+        $params = ['_meta' => [RequestMeta::CLIENT_INFO => $clientInfo]];
+
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())
+            ->method('debug')
+            ->with('MCP request rejected as invalid params: malformed request metadata.');
+
+        $api = $this->createApiWithRequest(
+            $this->createRequest(
+                McpTestHelper::makeModernRequest('tools/list', $params, 'modern-bad-icon-1'),
+                'POST',
+                McpTestHelper::modernHeaders('tools/list', $params),
+            ),
+            logger: $logger,
+        );
+        $response = $api->mcp();
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame(JsonRpcError::INVALID_PARAMS, McpTestHelper::decodeError($response)->code);
+    }
+
     public function testAcceptedDeletePublishesSessionEndEvent(): void
     {
         $this->setMcpEnabled(true);
@@ -585,6 +650,7 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
         ServerRequestInterface $request,
         ?SessionEndEventPublisher $sessionEndEventPublisher = null,
         bool $isOAuth2Enabled = false,
+        ?LoggerInterface $logger = null,
     ): API {
         $factory = StaticContainer::get(McpServerFactory::class);
 
@@ -599,7 +665,7 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
                 new InternalApiAccessGuard(),
                 new InternalToolCatalog(),
                 new InternalToolCaller(StaticContainer::get(LoggerInterface::class)),
-                StaticContainer::get(LoggerInterface::class),
+                $logger ?? StaticContainer::get(LoggerInterface::class),
                 $sessionEndEventPublisher ?? StaticContainer::get(SessionEndEventPublisher::class),
                 $this->createProtectedResourceMetadata($isOAuth2Enabled),
             ])

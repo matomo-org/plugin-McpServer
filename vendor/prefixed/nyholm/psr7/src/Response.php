@@ -41,6 +41,8 @@ class Response implements ResponseInterface
         } else {
             $this->reasonPhrase = $reason ?? '';
         }
+        $this->assertReasonPhrase($this->reasonPhrase);
+        $this->assertProtocolVersion($version);
         $this->protocol = $version;
     }
     public function getStatusCode() : int
@@ -68,7 +70,15 @@ class Response implements ResponseInterface
         if ((null === $reasonPhrase || '' === $reasonPhrase) && isset(self::PHRASES[$new->statusCode])) {
             $reasonPhrase = self::PHRASES[$new->statusCode];
         }
+        $reasonPhrase = (string) $reasonPhrase;
+        $this->assertReasonPhrase($reasonPhrase);
         $new->reasonPhrase = $reasonPhrase;
         return $new;
+    }
+    private function assertReasonPhrase(string $reasonPhrase) : void
+    {
+        if (1 !== \preg_match("@^[ \t!-~\x80-\xff]*\$@D", $reasonPhrase)) {
+            throw new \InvalidArgumentException('Reason phrase must be a valid HTTP reason phrase');
+        }
     }
 }

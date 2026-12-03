@@ -15,6 +15,7 @@ This document is repo-specific. Prefer it over generic Matomo assumptions when w
 - Treat checked-in `vendor/` code as read-only unless the task is explicitly about dependency or vendor refresh.
 - Do not duplicate README setup/product documentation unless the change requires agent execution context.
 - Treat `README.md` as public-facing documentation. Keep the `## Description` section suitable for Matomo Marketplace display, and keep repository-structure or agent workflow guidance in `AGENTS.md` instead.
+- Treat `docs/faq.md` as documentation for users and administrators: endpoint, authentication, configuration, and troubleshooting. It does not enumerate JSON-RPC error codes, protocol-revision differences, wire-level request members, or guidance for tool authors; those belong in `CHANGELOG.md`, the tests, and the code.
 
 ## Repository Map
 
@@ -105,7 +106,7 @@ Before editing:
 - Normalization runs before schema validation and its result is what gets validated and dispatched. Never use it to accept a value the tool's published input schema would reject.
 - A recovery is silent, so it must be unambiguous. Register a representation only when it can mean exactly one thing; anything needing a guess between two readings belongs in a rejection, not a rewrite.
 - A convergence may decline to normalize a form, but must never reject one the downstream lookup resolves. Declining is safe because a more capable lookup runs afterwards; rejecting is not, because it tells the caller two selectors contradict each other when they name one report. Report unique IDs do not encode an authoritative module/action boundary, so `ReportSelectorConvergence` leaves every `reportUniqueId` plus `apiModule`/`apiAction` combination for the canonical schema to reject instead of guessing whether the selectors agree.
-- Every `ArgumentIssueException` surfaces as an `isError` tool result, while schema failures stay JSON-RPC `-32602`. The split is by which layer rejected, not by how malformed the input is: normalization rejects only what a model can act on from the message, so it answers on the channel a model reads. That covers contradictions between two locations, but also a `method` outside the `Module.action` form, a selector past `SelectorConvergenceInterface::MAX_SELECTOR_LENGTH`, and a parameter object string that opens as an object but does not decode. Preserve the split so clients branching on `-32602` keep seeing it for schema failures and models still see what they can fix. Enumerate every reason on both channels in `docs/faq.md`, not just the ones a given change touched - a reason missing from that list is one nobody can tell apart from a bug.
+- Every `ArgumentIssueException` surfaces as an `isError` tool result, while schema failures stay JSON-RPC `-32602`. The split is by which layer rejected, not by how malformed the input is: normalization rejects only what a model can act on from the message, so it answers on the channel a model reads. That covers contradictions between two locations, but also a `method` outside the `Module.action` form, a selector past `SelectorConvergenceInterface::MAX_SELECTOR_LENGTH`, and a parameter object string that opens as an object but does not decode. Preserve the split so clients branching on `-32602` keep seeing it for schema failures and models still see what they can fix. Pin every reason on both channels with a test - a reason no test names is one nobody can tell apart from a bug - and record a client-visible change to either channel in `CHANGELOG.md`.
 - Paginated tools reject an out-of-range limit rather than clamping it, and every one of them declares the bound in its input schema so a client can read it without guessing. `matomo_report_processed`, the `*List` tools and `matomo_site_search` all carry an explicit `maximum`, and `CursorPaginator::paginate()` rejects the same value again behind it. Keep a new paginated tool on that convention: a tool that silently served fewer rows than the caller asked for would disagree with its siblings, and a model that learned the looser behaviour from one tool would carry it to the rest. The service-side clamps are defensive backstops behind the schema bound, not the advertised behaviour.
 - Guidance about a value belongs to the layer that understands it. A segment Matomo cannot parse is recognised in `ReportProcessedQueryService`, not in intake normalization, because segment grammar is domain knowledge the engine deliberately does not carry - see the bullet above on keeping the engine free of it. Service-layer guidance follows intake's rule anyway: it names the argument at fault and never repeats the value, which is what lets a segment expression or a pasted token stay out of the reply.
 
@@ -115,11 +116,30 @@ Before editing:
 - Do not bypass existing support helpers if pagination, normalization, logging, or error mapping already has a home.
 - Prefer matching existing domain grouping and naming patterns over inventing a new layout for a small feature.
 
+### Serving both protocol eras
+
+The endpoint answers two MCP lifecycles from one URL, and the SDK's transport decides per request which one serves it:
+
+- The handshake era (`2024-11-05` through `2025-11-25`) negotiates a protocol version at `initialize` and carries a session, persisted through `Session/DbSessionStore.php`, across later requests.
+- The modern era (`2026-07-28`) has neither. Each request declares its own protocol version, client identity and client capabilities in `params._meta`, mirrors them onto the standard request headers the server validates against, and is served with no session at all.
+
+What this means when changing server behavior:
+
+- Assume neither an `initialize` handshake nor a session. Anything a request needs must be derivable from that request. The session object a modern-era handler receives is a throwaway the SDK creates per request; treat its id as an implementation detail, never as a client identity.
+- Behavior that must hold for both eras belongs in a request handler (or a decorator around one), or, for observability, on the SDK event seam. It does not belong in transport middleware.
+- Transport middleware pinned in `McpServerFactory::createTransport()` runs before the era is known, so only rules true of both eras belong there. Anything era-specific is the transport's own business — see the method's docblock for what that means for the protocol-version header rule.
+- `server/discover` and `subscriptions/listen` are answered inside the SDK, ahead of any registered handler and any SDK event. They cannot be decorated, declined, or observed; the only lever is builder configuration.
+- In-process calls through `Support/Api/InternalToolCaller.php` have neither era's wire format; `createSession()` pins them to `2026-07-28` so `structuredContent` keeps a scalar result a tool's output schema declares. Any SDK behaviour that branches on the revision applies to them as the modern era.
+- Re-check the pinned middleware list, the internal caller's pinned revision, and this section, when bumping `mcp/sdk`. All three encode where the SDK draws the line between the eras, and it has moved with every minor release so far: 0.8 added the modern era, and 0.9 started dispatching SDK events for it.
+
 ### Extending MCP protocol handling
 
-- Keep `Server/ServerEventBridge.php` aligned with the server's protocol surface. Every completed MCP request and every received MCP notification handled through the SDK event seam must publish exactly one plugin-owned event through `McpServer.serverEvent`; explicit transport lifecycle signals such as session termination must be bridged at their nearest reliable boundary.
-- When adding support for a request, notification, or transport lifecycle signal, update the bridge and its integration tests in the same change. Preserve the generic `McpServerEvent` fallback for methods without a richer contract, and add a dedicated event subclass only when method-specific data is useful to subscribers.
-- Keep vendored SDK event and schema types inside the bridge or other infrastructure adapters. Public event payloads must use types under `Contracts/Events` so subscribers never depend on the bundled SDK.
+- Publish observability from a layer both eras reach, at the point where the outcome the client receives is settled. `Server/ServerEventBridge.php` publishes `tools/call` from the SDK's final response or error event, since the SDK can still change the outcome after the handler returns, plus `initialize` and the generic fallback. `Server/Handler/Request/PublishedListToolsHandler.php` publishes `tools/list`, which the bridge skips. Caller identity resolves through `Server/ObservedCaller.php`, so a modern-era event reports no session id.
+- Every completed MCP request and every received MCP notification the plugin can observe must publish exactly one plugin-owned event through `McpServer.serverEvent`; explicit transport lifecycle signals such as session termination must be bridged at their nearest reliable boundary.
+- When adding support for a request, notification, or transport lifecycle signal, update the publishing layer and its integration tests in the same change. Preserve the generic `McpServerEvent` fallback for methods without a richer contract, and add a dedicated event subclass only when method-specific data is useful to subscribers.
+- Publishing must never disrupt the MCP response: guard every publish and log the failure at debug level, the way the bridge and the decorators already do.
+- The bridge only observes. A rule that changes a call's outcome on the event seam goes in a dispatcher decorating it, so the bridge publishes the outcome the client receives.
+- Keep vendored SDK event and schema types inside the bridge, the handler decorators, or other infrastructure adapters. Public event payloads must use types under `Contracts/Events` so subscribers never depend on the bundled SDK.
 
 ### Testing expectations for new behavior
 

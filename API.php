@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Piwik\Plugins\McpServer;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
+use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException as McpInvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
@@ -126,7 +127,22 @@ class API extends \Piwik\Plugin\API
             $transport = McpServerFactory::createTransport($request);
             $sessionId = $this->sessionEndEventPublisher->captureExistingSessionOnDelete($request);
 
-            $response = $server->run($transport);
+            try {
+                $response = $server->run($transport);
+            } catch (McpInvalidArgumentException) {
+                // Malformed client input the SDK parses outside its handlers (e.g. modern-era
+                // `_meta.clientInfo`); re-check when bumping `mcp/sdk` that nothing else throws this.
+                // The message can quote that input, so it stays out of the log.
+                $this->logger->debug('MCP request rejected as invalid params: malformed request metadata.');
+
+                return $errorFactory->create(
+                    400,
+                    JsonRpcError::INVALID_PARAMS,
+                    McpEndpointSpec::INVALID_PARAMS_ERROR,
+                    $requestId,
+                );
+            }
+
             $this->sessionEndEventPublisher->publishIfSessionEnded($sessionId, $response);
 
             return $response;
@@ -162,12 +178,13 @@ class API extends \Piwik\Plugin\API
      *     title: string|null,
      *     description: string,
      *     inputSchema: array<string, mixed>,
-     *     outputSchema: array<string, mixed>|null,
+     *     outputSchema: array<string, mixed>|\stdClass|null,
      *     readOnly: bool|null,
      *     destructive: bool|null,
      *     idempotent: bool|null,
      *     openWorld: bool|null
-     * }> Registered MCP tools with schemas and behaviour hints.
+     * }> Registered MCP tools with schemas and behaviour hints. Empty schemas
+     *   and sub-schemas are `\stdClass`, so they re-encode to JSON `{}`.
      */
     public function getInternalToolCatalog(): array
     {
@@ -192,9 +209,11 @@ class API extends \Piwik\Plugin\API
      * @param string|null $sessionKey Optional logical session key for grouping related internal calls.
      * @return array{
      *     content: list<array<string, mixed>>,
-     *     structuredContent: array<string, mixed>|null,
+     *     structuredContent: mixed,
      *     isError: bool
-     * } Serialized MCP tool result payload.
+     * } Serialized MCP tool result payload. `structuredContent` is the tool's
+     *   result as the MCP SDK decodes it, with empty JSON objects as `\stdClass`;
+     *   `null` for a scalar result unless the tool declares an output schema.
      */
     public function callInternalTool(string $name, array $arguments = [], ?string $sessionKey = null): array
     {

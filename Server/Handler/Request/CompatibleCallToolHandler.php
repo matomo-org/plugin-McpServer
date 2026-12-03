@@ -13,16 +13,23 @@ namespace Piwik\Plugins\McpServer\Server\Handler\Request;
 
 use Matomo\Dependencies\McpServer\Mcp\Capability\Discovery\SchemaValidator;
 use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ToolReference;
 use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Exception\ToolNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\RequestContext;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
+use Piwik\Log\LoggerInterface;
+use Piwik\Log\NullLogger;
 use Piwik\Plugins\McpServer\Contracts\McpToolCallException;
 use Piwik\Plugins\McpServer\Support\Normalization\ArgumentIssueException;
 use Piwik\Plugins\McpServer\Support\Normalization\IntakeNormalizer;
@@ -61,8 +68,8 @@ use Piwik\Plugins\McpServer\Support\Normalization\ToolIntakeProfiles;
  * {@see ArgumentIssueException} from normalization returns an `isError` result, which clients
  * surface to the model that can act on it.
  *
- * Logging is intentionally omitted here: the SDK handler's logger plumbing is dropped and
- * tool-call logging lives in the {@see ObservedCallToolHandler} decorator instead.
+ * Unlike the SDK handler, structured output is not validated against the tool's output schema,
+ * matching 6.0. Tool-call logging lives in the {@see ObservedCallToolHandler} decorator.
  *
  * @implements RequestHandlerInterface<mixed>
  */
@@ -80,6 +87,7 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
         private readonly ReferenceHandlerInterface $referenceHandler,
         ?SchemaValidator $schemaValidator = null,
         private readonly array $toolClasses = [],
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
         $this->schemaValidator = $schemaValidator ?? new SchemaValidator();
     }
@@ -90,7 +98,7 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
     }
 
     /**
-     * @return Response<CallToolResult>|Error
+     * @return Response<CallToolResult|InputRequiredResult>|Error
      */
     public function handle(Request $request, SessionInterface $session): Response|Error
     {
@@ -102,7 +110,13 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
         try {
             $reference = $this->registry->getTool($toolName);
         } catch (ToolNotFoundException $e) {
-            return new Error($request->getId(), Error::METHOD_NOT_FOUND, $e->getMessage());
+            // `2026-07-28` answers -32602 like the SDK: the method exists, the named tool does not.
+            // The handshake revisions keep 6.0's -32601, which clients may branch on.
+            if ((new RequestContext($session, $request))->getProtocolVersion()->isModern()) {
+                return Error::forInvalidParams($e->getMessage(), $request->getId());
+            }
+
+            return Error::forMethodNotFound($e->getMessage(), $request->getId());
         }
 
         $profile = ToolIntakeProfiles::forToolClass($this->toolClasses[$toolName] ?? null);
@@ -110,10 +124,10 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
             try {
                 $rawArguments = (new IntakeNormalizer($profile))->normalize($rawArguments);
             } catch (ArgumentIssueException $e) {
-                return new Response(
+                return $this->sendable($toolName, new Response(
                     $request->getId(),
                     CallToolResult::error([new TextContent($e->getMessage())]),
-                );
+                ));
             }
         }
 
@@ -123,23 +137,15 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
             $reference->tool->inputSchema,
         );
 
+        // Mirrors the SDK handler: omitted or `{}` arguments decode to `[]`, which
+        // the validator reads as a JSON array against the object input schema.
         $validationErrors = $this->schemaValidator->validateAgainstJsonSchema(
-            $validationArguments,
+            $validationArguments === [] ? new \stdClass() : $validationArguments,
             $reference->tool->inputSchema,
         );
         if (!empty($validationErrors)) {
-            $errorMessages = [];
-            foreach ($validationErrors as $errorDetail) {
-                $pointer = $errorDetail['pointer'];
-                $message = $errorDetail['message'];
-                $errorMessages[] = ($pointer !== '/' && $pointer !== '' ? "Property '{$pointer}': " : '') . $message;
-            }
-
             $summaryMessage = "Invalid parameters for tool '{$toolName}': "
-                . implode('; ', array_slice($errorMessages, 0, 3));
-            if (count($errorMessages) > 3) {
-                $summaryMessage .= '; ...and more errors.';
-            }
+                . self::summarizeValidationErrors($validationErrors);
 
             return Error::forInvalidParams(
                 $summaryMessage,
@@ -153,17 +159,90 @@ final class CompatibleCallToolHandler implements RequestHandlerInterface
 
         try {
             $result = $this->referenceHandler->handle($reference, $rawArguments);
+            if ($result instanceof InputRequiredResult) {
+                return $this->sendable($toolName, new Response($request->getId(), $result));
+            }
+
+            $protocolVersion = (new RequestContext($session, $request))->getProtocolVersion();
             if (!$result instanceof CallToolResult) {
-                $structuredContent = $reference->extractStructuredContent($result);
+                $structuredContent = self::extractStructuredContent($reference, $result, $protocolVersion);
                 $result = new CallToolResult($reference->formatResult($result), structuredContent: $structuredContent);
             }
 
-            return new Response($request->getId(), $result);
+            return $this->sendable($toolName, new Response($request->getId(), $result));
         } catch (McpToolCallException $e) {
-            return new Response($request->getId(), CallToolResult::error([new TextContent($e->getMessage())]));
+            return $this->sendable(
+                $toolName,
+                new Response($request->getId(), CallToolResult::error([new TextContent($e->getMessage())])),
+            );
+        } catch (MissingRequiredClientCapabilityException $e) {
+            // Rethrown so the SDK can answer -32021 on 2026-07-28; the catch-all
+            // below would turn it into an internal error.
+            throw $e;
         } catch (\Throwable) {
             return Error::forInternalError('Error while executing tool', $request->getId());
         }
+    }
+
+    /**
+     * The response, or an internal error if it cannot be JSON-encoded: the SDK reports the call's
+     * outcome before encoding and would then fail to send it. The whole response is encoded, as the
+     * SDK does, so the nesting limit matches.
+     *
+     * @param Response<CallToolResult|InputRequiredResult> $response
+     * @return Response<CallToolResult|InputRequiredResult>|Error
+     */
+    private function sendable(string $toolName, Response $response): Response|Error
+    {
+        try {
+            json_encode($response, \JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            $this->logger->warning(
+                'MCP tool {tool_name} returned output that cannot be sent as JSON: {message}',
+                ['tool_name' => $toolName, 'message' => $e->getMessage()],
+            );
+
+            return Error::forInternalError('Error while executing tool', $response->getId());
+        }
+
+        return $response;
+    }
+
+    /**
+     * An array stays structured content on every revision, as in 6.0, where the SDK drops a list on
+     * the handshake revisions. An array holding `Content` is still left out.
+     */
+    private static function extractStructuredContent(
+        ToolReference $reference,
+        mixed $result,
+        ProtocolVersion $protocolVersion,
+    ): mixed {
+        return $reference->extractStructuredContent(
+            $result,
+            is_array($result) ? ProtocolVersion::V2026_07_28 : $protocolVersion,
+        );
+    }
+
+    /**
+     * The SDK handler's summary of the first three argument validation errors.
+     *
+     * @param list<array{pointer: string, keyword: string, message: string}> $validationErrors
+     */
+    private static function summarizeValidationErrors(array $validationErrors): string
+    {
+        $errorMessages = [];
+        foreach ($validationErrors as $errorDetail) {
+            $pointer = $errorDetail['pointer'];
+            $prefix = $pointer !== '/' && $pointer !== '' ? "Property '{$pointer}': " : '';
+            $errorMessages[] = $prefix . $errorDetail['message'];
+        }
+
+        $summary = implode('; ', array_slice($errorMessages, 0, 3));
+        if (count($errorMessages) > 3) {
+            $summary .= '; ...and more errors.';
+        }
+
+        return $summary;
     }
 
     /**
