@@ -14,6 +14,19 @@
         "ConnectInClientStepOpenSettings": "Nyissa meg az MCP-kliense beállításait, és keresse meg az MCP-kiszolgáló konfigurációját.",
         "ConnectInClientTitle": "Az MCP-kliens csatlakoztatása",
         "ConnectInClientTokenHelp": "A Matomóban lépjen ide: %1$sSzemélyes beállítások -&gt; Biztonság -&gt; Hitelesítési tokenek%2$s. Hozzon létre egy tokent (vagy használjon egy meglévőt), és használja %3$stoken_auth%4$s értékként. %5$sTovábbi információ a hitelesítési tokenekről%6$s.",
-        "ConnectInClientTokenHelpAlternative": "Egy Matomo %1$stoken_auth%2$s Bearer tokenként történő használatával is csatlakozhat. A Matomóban lépjen ide: %3$sSzemélyes beállítások -&gt; Biztonság -&gt; Hitelesítési tokenek%4$s. Hozzon létre egy tokent, vagy használjon egy meglévőt, és használja %5$stoken_auth%6$s értékként."
+        "ConnectInClientTokenHelpAlternative": "Egy Matomo %1$stoken_auth%2$s Bearer tokenként történő használatával is csatlakozhat. A Matomóban lépjen ide: %3$sSzemélyes beállítások -&gt; Biztonság -&gt; Hitelesítési tokenek%4$s. Hozzon létre egy tokent, vagy használjon egy meglévőt, és használja %5$stoken_auth%6$s értékként.",
+        "ConnectIntro": "Ezzel az útmutatóval bármely MCP-klienst csatlakoztathat a Matomo MCP-kiszolgálójához.",
+        "ConnectIntroOAuth2Preferred": "Ezzel az útmutatóval bármely MCP-klienst csatlakoztathat a Matomo MCP-kiszolgálójához. Ehhez az MCP-kiszolgálóhoz elérhető az OAuth2, és ez az ajánlott csatlakozási mód.",
+        "ConnectMcpDisabledCanEnable": "Az MCP-kiszolgáló jelenleg le van tiltva. %1$sEngedélyezze az Alapbeállításokban%2$s az MCP-kérések fogadásának megkezdéséhez.",
+        "ConnectMcpDisabledNoPermission": "Az MCP-kiszolgáló jelenleg le van tiltva.",
+        "ConnectNeedAuthMethod": "A választott hitelesítési módot támogató kompatibilis MCP-kliens",
+        "ConnectNeedEndpoint": "Az MCP-kiszolgáló végpontja (URL)",
+        "ConnectNeedOAuth2Client": "A Matomóhoz konfigurált OAuth2-kliens, ha OAuth2-vel szeretne csatlakozni",
+        "ConnectNeedOAuth2ClientNoPermission": "Egy Matomo-szuperfelhasználó által konfigurált OAuth2-kliens, ha OAuth2-vel szeretne csatlakozni",
+        "ConnectNeedToken": "Egy Matomo %1$stoken_auth%2$s (Bearer tokenként használva)",
+        "ConnectNeedTokenAlternative": "Egy Matomo %1$stoken_auth%2$s, ha tokenalapú hitelesítéssel szeretne csatlakozni",
+        "ConnectOAuth2HelpLink": "Ehhez az MCP-kiszolgálóhoz elérhető az OAuth2, mert a Matomo OAuth2 bővítmény telepítve és engedélyezve van. Ha még nincs OAuth2-kliense az MCP-klienséhez, először hozzon létre egyet az %1$sAdminisztráció -&gt; Platform -&gt; OAuth2-kliensek%2$s részben. Az OAuth2 lehetővé teszi külön kliens használatát, és részletesebb hozzáférés-szabályozást biztosíthat.",
+        "ConnectOAuth2HelpNoPermission": "Ehhez az MCP-kiszolgálóhoz elérhető az OAuth2, mert a Matomo OAuth2 bővítmény telepítve és engedélyezve van. Ha még nincs OAuth2-kliense az MCP-klienséhez, kérjen meg egy Matomo-szuperfelhasználót, hogy hozzon létre Önnek egyet. Az OAuth2 lehetővé teszi külön kliens használatát, és részletesebb hozzáférés-szabályozást biztosíthat.",
+        "ConnectOAuth2Title": "Ajánlott: csatlakozás OAuth2-vel"
     }
 }
