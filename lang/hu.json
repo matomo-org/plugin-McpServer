@@ -1,1 +1,19 @@
-{}
+{
+    "McpServer": {
+        "ConnectEndpointDescription": "Ezt a végpontot használja az MCP HTTP-n keresztüli eléréséhez:",
+        "ConnectEndpointTitle": "Végpont",
+        "ConnectGeneralSettingsHelp": "Az MCP-kiszolgáló beállításait az %1$sAlapbeállítások%2$s részben kezelheti.",
+        "ConnectInClientAuthToken": "%1$sToken:%2$s a Matomo %3$stoken_auth%4$s értéke",
+        "ConnectInClientAuthType": "%1$sTípus:%2$s Bearer token",
+        "ConnectInClientStepAuth": "Konfigurálja a hitelesítést.",
+        "ConnectInClientStepAuthOAuth2Preferred": "Ha az MCP-kliense támogatja az OAuth2-t, válassza az OAuth2-t, és végezze el az engedélyezési folyamatot a Matomóhoz konfigurált OAuth2-klienssel.",
+        "ConnectInClientStepAuthTokenAlternative": "Alternatívaként egy Matomo %1$stoken_auth%2$s Bearer tokenként történő használatával is csatlakozhat.",
+        "ConnectInClientStepChooseAuth": "Válasszon hitelesítési módot.",
+        "ConnectInClientStepEndpoint": "Állítsa be az MCP-kiszolgáló URL-jét.",
+        "ConnectInClientStepInitialize": "Mentse a konfigurációt, és csatlakozzon.",
+        "ConnectInClientStepOpenSettings": "Nyissa meg az MCP-kliense beállításait, és keresse meg az MCP-kiszolgáló konfigurációját.",
+        "ConnectInClientTitle": "Az MCP-kliens csatlakoztatása",
+        "ConnectInClientTokenHelp": "A Matomóban lépjen ide: %1$sSzemélyes beállítások -&gt; Biztonság -&gt; Hitelesítési tokenek%2$s. Hozzon létre egy tokent (vagy használjon egy meglévőt), és használja %3$stoken_auth%4$s értékként. %5$sTovábbi információ a hitelesítési tokenekről%6$s.",
+        "ConnectInClientTokenHelpAlternative": "Egy Matomo %1$stoken_auth%2$s Bearer tokenként történő használatával is csatlakozhat. A Matomóban lépjen ide: %3$sSzemélyes beállítások -&gt; Biztonság -&gt; Hitelesítési tokenek%4$s. Hozzon létre egy tokent, vagy használjon egy meglévőt, és használja %5$stoken_auth%6$s értékként."
+    }
+}
