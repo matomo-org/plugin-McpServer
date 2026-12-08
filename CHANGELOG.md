@@ -3,6 +3,7 @@
 ### 6.2.0
 
 - Updated `mcp/sdk` to 0.10.
+- The bundled `mcp/sdk` 0.10 and the dependencies updated with it (`symfony/uid` 7.4, `webmozart/assert` 2.5) declare PHP 8.2 or later. The plugin still supports PHP 8.1, and its test suite passes on PHP 8.1.
 - `subscriptions/listen` requests are acknowledged and closed at once instead of after one keep-alive.
 - `McpServer.serverEvent` now reports `server/discover` with the base `McpServerEvent`.
 - Changed error responses: a tool argument that cannot be converted to the tool's parameter type, or a required one that is missing, returns `-32602` instead of `-32603`; params that do not fit the method, such as a `tools/call` without `name`, return `-32602` instead of `-32600`.
