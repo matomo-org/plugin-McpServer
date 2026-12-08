@@ -18,6 +18,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
+use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 use PHPUnit\Framework\TestCase;
 use Piwik\Config;
 use Piwik\Log\LoggerInterface;
@@ -109,6 +110,37 @@ class McpServerFactoryTest extends TestCase
         self::assertNull($capabilities->promptsListChanged);
         self::assertFalse($capabilities->logging);
         self::assertFalse($capabilities->completions);
+    }
+
+    /**
+     * `mcp/sdk` 0.10 answers an exception that escapes processing of a session-based request with
+     * HTTP 500; the `-32603` body is unchanged.
+     */
+    public function testErrorEscapingSessionLookupIsAnsweredWithInternalErrorAndStatus500(): void
+    {
+        $factory = new McpServerFactory(
+            $this->createMock(LoggerInterface::class),
+            new class () extends InMemorySessionStore {
+                public function exists(Uuid $id): bool
+                {
+                    throw new \RuntimeException('session store failed');
+                }
+            },
+            $this->createMock(ContainerInterface::class),
+            new ToolCallParameterFormatter(),
+            new FixedMcpToolsProvider([]),
+        );
+
+        $response = McpTestHelper::postJson(
+            $factory->createServer(),
+            McpTestHelper::makeListToolsRequest('list-1'),
+            ['Mcp-Session-Id' => Uuid::v4()->toRfc4122()],
+        );
+        $error = McpTestHelper::decodeError($response);
+
+        self::assertSame(500, $response->getStatusCode());
+        self::assertSame(JsonRpcError::INTERNAL_ERROR, $error->code);
+        self::assertSame('list-1', $error->id);
     }
 
     /**
