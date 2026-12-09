@@ -10,11 +10,6 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Completion\ProviderInterface;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ResourceTemplateReference;
-use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\PromptNotFoundException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\ResourceNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
@@ -22,6 +17,11 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\PromptReference;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CompletionCompleteRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ResourceReference;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CompletionCompleteResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Completion\ProviderInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ResourceTemplateReference;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\PromptNotFoundException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ResourceNotFoundException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;

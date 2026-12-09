@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Extension\Apps;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 /**
  * Content Security Policy configuration for MCP App resources.
  *

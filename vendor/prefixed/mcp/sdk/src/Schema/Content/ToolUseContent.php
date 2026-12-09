@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Content;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 /**
  * A request from the assistant to call a tool.
  *

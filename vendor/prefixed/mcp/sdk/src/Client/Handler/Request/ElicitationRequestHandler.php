@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Client\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\ElicitationException;
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\ElicitationException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;

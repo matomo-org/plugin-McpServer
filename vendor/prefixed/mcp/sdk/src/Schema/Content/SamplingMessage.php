@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Content;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\Role;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 /**
  * Describes a message issued to or received from an LLM API during sampling.
  *

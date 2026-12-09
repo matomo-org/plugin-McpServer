@@ -14,7 +14,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\LoggingLevel;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Implementation;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 /**
  * Stamps the per-request `_meta` that replaces the `initialize` handshake
  * (SEP-2575).

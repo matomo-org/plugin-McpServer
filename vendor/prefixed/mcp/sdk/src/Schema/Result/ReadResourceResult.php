@@ -10,11 +10,11 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Result;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\BlobResourceContents;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\ResourceContents;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextResourceContents;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\CacheScope;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
 /**
  * The server's response to a resources/read request from the client.
@@ -69,14 +69,14 @@ class ReadResourceResult implements ResultInterface
     }
     /**
      * @return array{
-     *     contents: array<BlobResourceContents|TextResourceContents>,
+     *     contents: list<ResourceContents>,
      *     ttlMs?: int,
      *     cacheScope?: string,
      * }
      */
     public function jsonSerialize() : array
     {
-        $data = ['contents' => $this->contents];
+        $data = ['contents' => array_values($this->contents)];
         // Only what this result actually decided; the wire codec fills the rest
         // from policy, and an absent member is the signal for it to do so.
         if (null !== $this->ttlMs) {

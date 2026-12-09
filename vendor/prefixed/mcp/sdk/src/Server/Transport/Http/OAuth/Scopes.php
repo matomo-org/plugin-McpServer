@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Transport\Http\OAuth;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
 /**
  * Validates and dedupes a list of OAuth scopes.
  *

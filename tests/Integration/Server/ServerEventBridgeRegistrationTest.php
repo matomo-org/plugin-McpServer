@@ -11,7 +11,6 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\tests\Integration\Server;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
@@ -20,11 +19,12 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\InitializedNotificatio
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListToolsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\PingRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
-use Matomo\Dependencies\McpServer\Mcp\Server;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Piwik\Config;
 use Piwik\Log\LoggerInterface;
 use Piwik\Piwik;
@@ -218,7 +218,7 @@ class ServerEventBridgeRegistrationTest extends IntegrationTestCase
         $response = McpTestHelper::postModern(
             $server,
             'tools/call',
-            ['name' => 'encoding_tool', 'arguments' => []],
+            ['name' => 'encoding_tool', 'arguments' => new \stdClass()],
             'modern-encoding-1',
         );
 
@@ -252,7 +252,7 @@ class ServerEventBridgeRegistrationTest extends IntegrationTestCase
             'tools/call',
             [
                 'name' => 'asking_tool',
-                'arguments' => [],
+                'arguments' => new \stdClass(),
                 '_meta' => [RequestMeta::CLIENT_CAPABILITIES => (new ClientCapabilities(roots: true))->jsonSerialize()],
             ],
             'modern-ask-1',
@@ -278,7 +278,7 @@ class ServerEventBridgeRegistrationTest extends IntegrationTestCase
         $response = McpTestHelper::postModern(
             $server,
             'tools/call',
-            ['name' => 'asking_tool', 'arguments' => []],
+            ['name' => 'asking_tool', 'arguments' => new \stdClass()],
             'modern-ask-2',
         );
 
@@ -299,7 +299,7 @@ class ServerEventBridgeRegistrationTest extends IntegrationTestCase
         $response = McpTestHelper::postModern(
             $server,
             'tools/call',
-            ['name' => 'needy_tool', 'arguments' => []],
+            ['name' => 'needy_tool', 'arguments' => new \stdClass()],
             'modern-needy-1',
         );
 
@@ -360,6 +360,54 @@ class ServerEventBridgeRegistrationTest extends IntegrationTestCase
         self::assertSame(McpServerEvent::class, $this->captured[0]::class);
         self::assertSame('resources/list', $this->captured[0]->method);
         self::assertNull($this->captured[0]->sessionId);
+    }
+
+    /**
+     * `mcp/sdk` 0.10 answers `server/discover` through a request handler that dispatches the SDK
+     * events, so it is published like any other request: once, without a session id.
+     */
+    public function testModernEraServerDiscoverPublishesOneGenericEventWithoutSessionId(): void
+    {
+        $server = $this->buildServer();
+
+        $response = McpTestHelper::postModern($server, 'server/discover', [], 'modern-discover-1');
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertCount(1, $this->captured);
+        self::assertSame(McpServerEvent::class, $this->captured[0]::class);
+        self::assertSame('server/discover', $this->captured[0]->method);
+        self::assertNull($this->captured[0]->sessionId);
+    }
+
+    /**
+     * `subscriptions/listen` is still answered inside the SDK, ahead of any handler and any SDK
+     * event, so nothing is published for it.
+     */
+    public function testModernEraSubscriptionsListenPublishesNothing(): void
+    {
+        $server = $this->buildServer();
+
+        $response = McpTestHelper::postJson(
+            $server,
+            McpTestHelper::makeModernRequest('subscriptions/listen', [], 'modern-listen-1'),
+            McpTestHelper::modernHeaders('subscriptions/listen') + ['Accept' => 'text/event-stream'],
+        );
+        // The SDK flushes the stream's frames as output; a callback buffer keeps them.
+        $streamed = '';
+        ob_start(static function (string $chunk) use (&$streamed): string {
+            $streamed .= $chunk;
+
+            return '';
+        });
+        try {
+            $response->getBody()->getContents();
+        } finally {
+            ob_end_clean();
+        }
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('"resultType":"complete"', $streamed);
+        self::assertSame([], $this->captured);
     }
 
     /**

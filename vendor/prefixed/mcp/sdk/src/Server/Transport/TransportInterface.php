@@ -44,12 +44,11 @@ interface TransportInterface
     /**
      * Send a message to the client immediately (bypassing session queue).
      *
-     * Used for every response of a handler that returns without suspending, on
-     * the exchange that carried its request: a transport must deliver each one,
-     * a batch gets several. A handler that suspends returns its result from the
-     * fiber the transport resumes instead. An error with a `status_code` was
-     * raised before a session was resolved and rejects the whole exchange. The
-     * transport decides HOW to send based on context.
+     * Used for the response of a handler that returns without suspending, on the
+     * exchange that carried its request. A handler that suspends returns its
+     * result from the fiber the transport resumes instead. An error with a
+     * `status_code` was raised before a session was resolved and rejects the
+     * whole exchange. The transport decides HOW to send based on context.
      *
      * @param array<string, mixed> $context Context about this message:
      *                                      - 'session_id': Uuid|null
@@ -67,16 +66,19 @@ interface TransportInterface
      * The transport calls this whenever ANY message arrives, regardless of source.
      *
      * The access token is the one the message was authorized with, if the transport authorizes requests.
+     * The principal identifies who the message was authenticated as, if the transport authenticates requests.
      *
-     * @param callable(TransportInterface<TResult> $transport, string $message, ?Uuid $sessionId, ?AccessToken $accessToken): void $listener
+     * @param callable(TransportInterface<TResult> $transport, string $message, ?Uuid $sessionId, ?AccessToken $accessToken, ?string $principal): void $listener
      */
     public function onMessage(callable $listener) : void;
     /**
      * Register a listener for when a session is terminated.
      *
      * The transport calls this when a client disconnects or explicitly ends their session.
+     * The principal identifies who ended it, if the transport authenticates requests.
+     * The listener throws a {@see \Mcp\Server\Exception\SessionStoreException} when it cannot tell who opened the session.
      *
-     * @param callable(Uuid $sessionId): void $listener The callback function to execute when destroying a session
+     * @param callable(Uuid $sessionId, ?string $principal): bool $listener The callback function to execute when destroying a session, returning false when the session does not exist
      */
     public function onSessionEnd(callable $listener) : void;
     /**

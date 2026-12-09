@@ -11,16 +11,16 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandler;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Icon;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ServerCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Tool;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ToolAnnotations;
-use Matomo\Dependencies\McpServer\Mcp\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Builder;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandler;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\ListToolsHandler;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Server;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionStoreInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\StreamableHttpTransport;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
@@ -44,9 +44,10 @@ use Psr\Log\NullLogger;
 final class McpServerFactory
 {
     /**
-     * Closes the SDK-served `subscriptions/listen` stream after at most one keep-alive tick: nothing
-     * is subscribable, and an open stream holds a PHP-FPM worker. Must stay above 0, which the SDK
-     * reads as "never close".
+     * Bounds the SDK-served `subscriptions/listen` stream to at most one keep-alive tick, since an
+     * open stream holds a PHP-FPM worker. Without a notification bus `mcp/sdk` 0.10 closes the stream
+     * right after acknowledging it, so this only takes effect should a bus ever be configured. Must
+     * stay above 0, which the SDK reads as "never close".
      */
     private const SUBSCRIPTION_LIFETIME_SECONDS = 0.001;
 

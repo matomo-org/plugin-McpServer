@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Wire;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\CacheScope;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
 /**
  * How long, and to whom, a server's answers may be cached (SEP-2549).
  *

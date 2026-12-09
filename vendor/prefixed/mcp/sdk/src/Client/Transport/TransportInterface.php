@@ -10,6 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Client\Transport;
 
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\ConnectionException;
 use Matomo\Dependencies\McpServer\Mcp\Client\State\ClientStateInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
@@ -33,13 +34,21 @@ interface TransportInterface
      */
     public const CONNECTION_LOST = 'connectionLost';
     /**
+     * Error data key marking an error the transport filed because a response body is over its limit.
+     */
+    public const RESPONSE_TOO_LARGE = 'responseTooLarge';
+    /**
+     * Error data key marking an error the transport filed because the server answered with a redirect.
+     */
+    public const REDIRECTED = 'redirected';
+    /**
      * Connect to the MCP server and perform initialization handshake.
      *
      * This method blocks until:
      * - Initialization completes successfully
      * - Connection fails (throws ConnectionException)
      *
-     * @throws \Mcp\Exception\ConnectionException
+     * @throws ConnectionException
      */
     public function connect() : void;
     /**

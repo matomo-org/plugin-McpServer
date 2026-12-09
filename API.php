@@ -12,7 +12,7 @@ declare(strict_types=1);
 namespace Piwik\Plugins\McpServer;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException as McpInvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException as McpInvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ResponseInterface;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
@@ -130,9 +130,10 @@ class API extends \Piwik\Plugin\API
             try {
                 $response = $server->run($transport);
             } catch (McpInvalidArgumentException) {
-                // Malformed client input the SDK parses outside its handlers (e.g. modern-era
-                // `_meta.clientInfo`); re-check when bumping `mcp/sdk` that nothing else throws this.
-                // The message can quote that input, so it stays out of the log.
+                // Malformed client input the SDK parses outside its handlers (modern-era
+                // `_meta.clientInfo`, icons included). As of `mcp/sdk` 0.10 nothing else escapes
+                // `run()` with it; re-check when bumping `mcp/sdk`. The message can quote that input,
+                // so it stays out of the log.
                 $this->logger->debug('MCP request rejected as invalid params: malformed request metadata.');
 
                 return $errorFactory->create(
@@ -205,15 +206,19 @@ class API extends \Piwik\Plugin\API
      * @internal
      * @unsanitized
      * @param string $name Registered MCP tool name.
-     * @param array<string, mixed> $arguments Arguments validated against the tool input schema.
+     * @param array<string, mixed> $arguments Arguments validated against the tool input schema and
+     *   passed to the tool as given: nested arrays stay arrays, where over the MCP endpoint they
+     *   may arrive as `\stdClass`; see {@see \Piwik\Plugins\McpServer\Contracts\McpTool}.
      * @param string|null $sessionKey Optional logical session key for grouping related internal calls.
      * @return array{
      *     content: list<array<string, mixed>>,
      *     structuredContent: mixed,
      *     isError: bool
      * } Serialized MCP tool result payload. `structuredContent` is the tool's
-     *   result as the MCP SDK decodes it, with empty JSON objects as `\stdClass`;
-     *   `null` for a scalar result unless the tool declares an output schema.
+     *   structured result as the MCP SDK decodes it, with empty JSON objects as
+     *   `\stdClass`, or `null` when there is none. A scalar or `null` result is
+     *   structured only under an output schema admitting it, and its JSON is then the
+     *   text of `content`.
      */
     public function callInternalTool(string $name, array $arguments = [], ?string $sessionKey = null): array
     {

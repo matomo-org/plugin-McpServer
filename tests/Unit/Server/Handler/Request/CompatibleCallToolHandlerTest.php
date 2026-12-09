@@ -11,14 +11,15 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\tests\Unit\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandler;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandler;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\Session;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
@@ -300,6 +301,30 @@ class CompatibleCallToolHandlerTest extends TestCase
         self::assertInstanceOf(Response::class, $response);
         self::assertInstanceOf(CallToolResult::class, $response->result);
         self::assertFalse($response->result->isError);
+    }
+
+    /**
+     * Left for the SDK to answer, as its own call handler does. Unreachable over the endpoint,
+     * which always runs with sessions, so pinned here.
+     */
+    public function testSessionRequiredExceptionIsLeftForTheSdk(): void
+    {
+        $registry = new Registry();
+        $registry->registerTool(
+            new \Matomo\Dependencies\McpServer\Mcp\Schema\Tool('needs_session', null, [
+                'type' => 'object',
+                'properties' => [],
+            ], null, null),
+            static function (): array {
+                throw new SessionRequiredException('Requests to the client need a session.');
+            },
+        );
+        $request = (new CallToolRequest('needs_session', []))->withId('needs-session');
+
+        $handler = new CompatibleCallToolHandler($registry, new ReferenceHandler());
+
+        $this->expectException(SessionRequiredException::class);
+        $handler->handle($request, $this->createSession('c1e2d3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f'));
     }
 
     /**

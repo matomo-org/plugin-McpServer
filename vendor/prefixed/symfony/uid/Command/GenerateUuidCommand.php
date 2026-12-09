@@ -19,15 +19,14 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
+use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Factory\UuidFactory;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 #[AsCommand(name: 'uuid:generate', description: 'Generate a UUID')]
 class GenerateUuidCommand extends Command
 {
-    private UuidFactory $factory;
-    public function __construct(?UuidFactory $factory = null)
+    public function __construct(private UuidFactory $factory = new UuidFactory())
     {
-        $this->factory = $factory ?? new UuidFactory();
         parent::__construct();
     }
     protected function configure() : void
@@ -117,7 +116,7 @@ EOF
                 $create = function () use($namespace, $name) : Uuid {
                     try {
                         $factory = $this->factory->nameBased($namespace);
-                    } catch (\LogicException) {
+                    } catch (LogicException) {
                         throw new \InvalidArgumentException('Missing namespace: use the "--namespace" option or configure a default namespace in the underlying factory.');
                     }
                     return $factory->create($name);
@@ -131,7 +130,7 @@ EOF
                 break;
         }
         $formatOption = $input->getOption('format');
-        if (\in_array($formatOption, $this->getAvailableFormatOptions())) {
+        if (\in_array($formatOption, $this->getAvailableFormatOptions(), \true)) {
             $format = 'to' . ucfirst($formatOption);
         } else {
             $io->error(\sprintf('Invalid format "%s", supported formats are "%s".', $formatOption, implode('", "', $this->getAvailableFormatOptions())));
@@ -154,6 +153,7 @@ EOF
             $suggestions->suggestValues($this->getAvailableFormatOptions());
         }
     }
+    /** @return string[] */
     private function getAvailableFormatOptions() : array
     {
         return ['base32', 'base58', 'rfc4122'];

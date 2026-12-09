@@ -32,14 +32,30 @@ class ToolCallParameterFormatterTest extends TestCase
             'segment' => 'country==de',
             'list' => [1, 2],
             'filter' => ['contains' => 'foo'],
-            'obj' => (object) ['x' => 1],
+            'obj' => new \ArrayObject(['x' => 1]),
         ], false);
 
         self::assertSame(
             'idGoal: <int>, ratio: <float>, enabled: <bool>, optional: <null>, '
-            . 'segment: <string:11>, list: <array:2>, filter: <object:1>, obj: <object:stdClass>',
+            . 'segment: <string:11>, list: <array:2>, filter: <object:1>, obj: <object:ArrayObject>',
             $formatted,
         );
+    }
+
+    /**
+     * Since `mcp/sdk` 0.10 a nested JSON object in the arguments arrives as `\stdClass`; the log
+     * describes it as it did when it arrived as an associative array.
+     */
+    public function testFormatsRedactedJsonObjectsLikeAssociativeArrays(): void
+    {
+        $formatter = new ToolCallParameterFormatter();
+
+        $formatted = $formatter->format([
+            'apiParameters' => (object) ['segment' => 'country==de', 'flat' => 1],
+            'parameters' => new \stdClass(),
+        ], false);
+
+        self::assertSame('apiParameters: <object:2>, parameters: <array:0>', $formatted);
     }
 
     public function testFormatsFullValues(): void

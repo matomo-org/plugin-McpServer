@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Client\Stateless;
 
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\RuntimeException;
 use Matomo\Dependencies\McpServer\Mcp\Client\Handler\Request\RequestHandlerInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;

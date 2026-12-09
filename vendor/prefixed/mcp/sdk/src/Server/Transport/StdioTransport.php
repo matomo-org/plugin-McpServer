@@ -10,12 +10,15 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Transport;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\JsonRpc\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidInputMessageException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
+use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\MessageInterface;
+use Matomo\Dependencies\McpServer\Mcp\Schema\MessageFactory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\CancelledNotification;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\StatelessProtocol;
+use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\StatelessResult;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\Stdio\RunnerControl;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\Stdio\RunnerControlInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Transport\Stdio\RunnerState;
@@ -50,12 +53,15 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
     private const CANCELLED_NOTIFICATION = 'notifications/cancelled';
     /** Whether the current over-length line is still being drained and discarded. */
     private bool $discardingLine = \false;
+    /** Start of a line whose newline has not arrived yet, as a large message takes several reads. */
+    private string $partialLine = '';
     /** @var positive-int */
     private readonly int $maxLineBytes;
     private ?StatelessProtocol $stateless = null;
     /** @var non-empty-list<ProtocolVersion>|null null names every handshake revision */
     private ?array $handshakeVersions = null;
     private readonly InboundClassifier $classifier;
+    private bool $handlingNotification = \false;
     /** Null until the client's first request settles the era. */
     private ?bool $modern = null;
     /**
@@ -79,7 +85,7 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
     /**
      * @param resource $input
      * @param resource $output
-     * @param int      $maxLineBytes Maximum bytes read for a single input line. fgets() with no length reads until a
+     * @param int      $maxLineBytes Maximum bytes of a single input line, including its newline. fgets() with no length reads until a
      *                               newline or EOF, so a peer that never sends a newline would buffer the whole stream
      *                               into one allocation and exhaust memory; a line exceeding this cap is discarded
      *                               instead.
@@ -106,6 +112,11 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
         if (isset($context['session_id'])) {
             $this->sessionId = $context['session_id'];
         }
+        // Over HTTP a refused notification gets an error status; stdio has nothing to answer it with.
+        if ($this->handlingNotification && 'response' === ($context['type'] ?? null)) {
+            $this->logger->warning('StdioTransport did not answer a notification it refused.', ['error' => $data]);
+            return;
+        }
         $this->writeLine($data);
     }
     public function attachFiberToSession(\Fiber $fiber, Uuid $sessionId) : void
@@ -117,7 +128,7 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
     {
         $this->logger->info('StdioTransport is listening for messages on STDIN...');
         stream_set_blocking($this->input, \false);
-        while (!feof($this->input) && RunnerState::RUNNING === $this->runnerControl->getState()) {
+        while ((!feof($this->input) || '' !== $this->partialLine) && RunnerState::RUNNING === $this->runnerControl->getState()) {
             $this->processInput();
             $this->processFibers();
             $this->processStreams();
@@ -126,15 +137,25 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
         $this->logger->info('StdioTransport finished listening.');
         if (\in_array($this->runnerControl->getState(), [RunnerState::RUNNING, RunnerState::STOP_AND_END_SESSION], \true)) {
             $this->logger->info('StdioTransport end session.');
-            $this->handleSessionEnd($this->sessionId);
+            $this->endSessionOnShutdown($this->sessionId);
         }
         return 0;
     }
     protected function processInput() : void
     {
-        $line = fgets($this->input, $this->maxLineBytes);
+        // fgets() on an idle Windows pipe blocks even in non-blocking mode, then reports a false EOF.
+        if (!$this->waitForInput()) {
+            return;
+        }
+        $line = fgets($this->input, max(2, $this->maxLineBytes + 1 - \strlen($this->partialLine)));
         if (\false === $line) {
-            $this->waitForInput();
+            if (feof($this->input)) {
+                $this->routeLine($this->partialLine);
+                $this->partialLine = '';
+                return;
+            }
+            // Selecting may have failed, and then nothing else keeps an idle run loop from spinning.
+            usleep(50000);
             return;
         }
         $lineComplete = str_ends_with($line, "\n");
@@ -145,14 +166,24 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
             $this->discardingLine = !$lineComplete;
             return;
         }
-        // fgets() reads at most maxLineBytes - 1 bytes; a full read with no
-        // trailing newline means the line exceeds the cap. Discard it rather
-        // than buffering it, and keep discarding the remainder on later ticks.
-        if (!$lineComplete && \strlen($line) >= $this->maxLineBytes - 1) {
+        $this->partialLine .= $line;
+        // A full read with no trailing newline, counting the buffered part, means the line exceeds the cap.
+        // Discard it rather than buffering it, and keep discarding the remainder on later ticks.
+        if (!$lineComplete && \strlen($this->partialLine) >= $this->maxLineBytes) {
+            $this->partialLine = '';
             $this->discardingLine = \true;
             $this->logger->warning('StdioTransport discarded an input line exceeding the maximum length.', ['max_line_bytes' => $this->maxLineBytes]);
             return;
         }
+        if (!$lineComplete) {
+            return;
+        }
+        $line = $this->partialLine;
+        $this->partialLine = '';
+        $this->routeLine($line);
+    }
+    private function routeLine(string $line) : void
+    {
         $trimmedLine = trim($line);
         if (!empty($trimmedLine)) {
             $this->route($trimmedLine);
@@ -162,13 +193,15 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
      * Idles until input arrives, for at most 50ms, so the run loop still gets
      * to suspended fibers, open streams and queued messages in between.
      */
-    private function waitForInput() : void
+    private function waitForInput() : bool
     {
         $read = [$this->input];
         $write = $except = null;
-        // Streams that cannot be selected, like php://memory, fall back to sleeping.
-        if (\false === @stream_select($read, $write, $except, 0, 50000)) {
-            usleep(50000);
+        // A stream that cannot be selected, like php://memory, warns and throws, so it is just read.
+        try {
+            return 0 !== @stream_select($read, $write, $except, 0, 50000);
+        } catch (\ValueError) {
+            return \true;
         }
     }
     /**
@@ -178,16 +211,20 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
     private function route(string $message) : void
     {
         $classification = $this->classifier->classify('POST', $message);
+        $decoded = json_decode($message, \true);
         if ($classification->isRejected()) {
             \assert(null !== $classification->error);
+            if (self::isNotification($decoded)) {
+                $this->logger->warning('StdioTransport did not answer a notification it refused.', ['error' => $classification->error]);
+                return;
+            }
             $this->writeError($classification->error);
             return;
         }
-        $decoded = json_decode($message, \true);
         // Only a request with a usable id may settle the era; anything else is left to the dispatcher.
-        $request = \is_array($decoded) && !array_is_list($decoded) && \is_string($decoded['method'] ?? null) && (\is_string($decoded['id'] ?? null) || \is_int($decoded['id'] ?? null)) ? $decoded : null;
+        $request = \is_array($decoded) && \is_string($decoded['method'] ?? null) && (\is_string($decoded['id'] ?? null) || \is_int($decoded['id'] ?? null)) ? $decoded : null;
         // Only the handshake era sends requests to the client, so elsewhere a response answers nothing.
-        if (\false !== $this->modern && \is_array($decoded) && !array_is_list($decoded) && !isset($decoded['method']) && (\array_key_exists('result', $decoded) || \array_key_exists('error', $decoded))) {
+        if (\false !== $this->modern && \is_array($decoded) && !isset($decoded['method']) && (\array_key_exists('result', $decoded) || \array_key_exists('error', $decoded))) {
             $this->logger->warning('StdioTransport ignored a response outside the handshake era.', ['id' => $decoded['id'] ?? null]);
             return;
         }
@@ -213,7 +250,12 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
             $this->writeError(Error::forInvalidRequest('This connection opened with the "initialize" handshake; a request carrying a per-request protocol version cannot follow it.', $request['id']));
             return;
         }
-        $this->handleMessage($message, $this->sessionId);
+        $this->handlingNotification = self::isNotification($decoded);
+        try {
+            $this->handleMessage($message, $this->sessionId);
+        } finally {
+            $this->handlingNotification = \false;
+        }
     }
     /**
      * @param mixed                     $decoded the message, decoded
@@ -224,7 +266,11 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
         \assert(null !== $this->stateless);
         // stdio has no stream to close, so this is how a client ends a subscriptions/listen.
         if (\is_array($decoded) && self::CANCELLED_NOTIFICATION === ($decoded['method'] ?? null) && !isset($decoded['id'])) {
-            [$cancellation] = MessageFactory::make()->create($message);
+            try {
+                $cancellation = MessageFactory::make()->create($message);
+            } catch (InvalidInputMessageException) {
+                $cancellation = null;
+            }
             if (!$cancellation instanceof CancelledNotification) {
                 $this->logger->debug('StdioTransport ignored a malformed cancellation.');
                 return;
@@ -260,7 +306,7 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
                     $frame = $frames->current();
                     // Written before resuming: resuming runs the handler on to its next frame.
                     if (null !== $frame) {
-                        $this->writeLine(json_encode($frame, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES));
+                        $this->writeLine(StatelessResult::encodeFrame($frame));
                     }
                     $frames->next();
                     if (null === $frame) {
@@ -276,6 +322,13 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
                 unset($this->streams[$id]);
             }
         }
+    }
+    private static function isNotification(mixed $decoded) : bool
+    {
+        if (!\is_array($decoded) || MessageInterface::JSONRPC_VERSION !== ($decoded['jsonrpc'] ?? null) || !\is_string($decoded['method'] ?? null) || \array_key_exists('id', $decoded)) {
+            return \false;
+        }
+        return null === ($decoded['params'] ?? null) || \is_array($decoded['params']);
     }
     private static function streamKey(string|int $id) : string
     {
@@ -293,8 +346,11 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
     private function processFibers() : void
     {
         foreach ($this->fibers as $key => $fiber) {
-            if ($fiber->isSuspended()) {
-                $this->resumeFiber($fiber);
+            if ($fiber->isSuspended() && null !== ($error = $this->resumeFiber($fiber))) {
+                unset($this->fibers[$key]);
+                $this->flushOutgoingMessages();
+                $this->writeError($error);
+                continue;
             }
             if ($fiber->isTerminated()) {
                 unset($this->fibers[$key]);
@@ -305,23 +361,20 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
     /**
      * @param McpFiber $fiber
      */
-    private function resumeFiber(\Fiber $fiber) : void
+    private function resumeFiber(\Fiber $fiber) : ?Error
     {
         $pendingRequests = $this->getPendingRequests($this->sessionId, $fiber);
         if (empty($pendingRequests)) {
-            $yielded = $fiber->resume();
-            $this->handleFiberYield($yielded, $this->sessionId, $fiber);
-            return;
+            return $this->resumeHandlerFiber($fiber, $this->sessionId);
         }
         foreach ($pendingRequests as $pending) {
             $requestId = Uuid::fromString($pending['request_id']);
             $response = $this->checkForResponse($requestId, $this->sessionId);
             if (null !== $response) {
-                $yielded = $fiber->resume($response);
-                $this->handleFiberYield($yielded, $this->sessionId, $fiber);
-                return;
+                return $this->resumeHandlerFiber($fiber, $this->sessionId, $response);
             }
         }
+        return null;
     }
     /**
      * @param McpFiber $fiber
@@ -353,7 +406,7 @@ class StdioTransport extends BaseTransport implements StatelessAwareTransportInt
     }
     public function close() : void
     {
-        $this->handleSessionEnd($this->sessionId);
+        $this->endSessionOnShutdown($this->sessionId);
         if (\is_resource($this->input)) {
             fclose($this->input);
         }

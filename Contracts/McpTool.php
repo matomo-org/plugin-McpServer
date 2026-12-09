@@ -20,6 +20,11 @@ namespace Piwik\Plugins\McpServer\Contracts;
  * intentionally fixed (no handlerMethod property) because there is no
  * remaining value in per-tool configurability.
  *
+ * A nested JSON object in the arguments reaches a parameter typed `array` or
+ * `iterable`, or a union accepting one of them and neither `object` nor
+ * `\stdClass`, as an array at every level; an untyped parameter, or one typed
+ * `mixed`, `object` or `\stdClass`, receives it as `\stdClass`.
+ *
  * Subclasses interact only with Matomo-owned types (McpToolAnnotations,
  * McpToolIcon, the fail() helper).
  */

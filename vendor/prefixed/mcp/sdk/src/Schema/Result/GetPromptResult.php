@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Result;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\PromptMessage;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
 /**
  * @phpstan-import-type PromptMessageData from PromptMessage
@@ -59,13 +59,13 @@ class GetPromptResult implements ResultInterface
     }
     /**
      * @return array{
-     *     messages: array<PromptMessage>,
+     *     messages: list<PromptMessage>,
      *     description?: string,
      * }
      */
     public function jsonSerialize() : array
     {
-        $result = ['messages' => $this->messages];
+        $result = ['messages' => array_values($this->messages)];
         if (null !== $this->description) {
             $result['description'] = $this->description;
         }

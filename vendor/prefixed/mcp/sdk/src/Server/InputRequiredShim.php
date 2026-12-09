@@ -10,14 +10,15 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\RequestStateException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\RequestStateException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Session\EphemeralSessionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\InputContext;
 use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\InputRequestCapabilities;
@@ -82,6 +83,10 @@ final class InputRequiredShim
     {
         $round = 0;
         while (($ask = self::askOf($result)) instanceof InputRequiredResult) {
+            if ($session instanceof EphemeralSessionInterface) {
+                $this->logger->warning('A handler asked for input on a server without sessions, which cannot ask the client; the call was failed instead.', ['method' => $request::getMethod()]);
+                return Error::forInternalError('Asking the client for input needs a session, and this server runs without sessions.', $request->getId());
+            }
             if (++$round > $this->maxRounds) {
                 $this->logger->warning('A handler kept asking for input past the round limit; the call was failed instead.', ['method' => $request::getMethod(), 'rounds' => $this->maxRounds]);
                 return Error::forInternalError(\sprintf('The server asked for input more than %d times without reaching a result.', $this->maxRounds), $request->getId());

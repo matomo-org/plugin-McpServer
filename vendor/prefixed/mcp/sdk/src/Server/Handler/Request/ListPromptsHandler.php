@@ -10,12 +10,12 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\RegistryInterface;
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidCursorException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListPromptsRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\ListPromptsResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\RegistryInterface;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidCursorException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 /**
  * @implements RequestHandlerInterface<ListPromptsResult>

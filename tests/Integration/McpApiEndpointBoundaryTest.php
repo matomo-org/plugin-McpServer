@@ -13,8 +13,8 @@ namespace Piwik\Plugins\McpServer\tests\Integration;
 
 use Matomo\Dependencies\McpServer\Http\Discovery\Psr17Factory;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error as JsonRpcError;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionStoreInterface;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Matomo\Dependencies\McpServer\Psr\Http\Message\ServerRequestInterface;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 use Piwik\Access;
@@ -320,6 +320,27 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
         self::assertSame('', McpTestHelper::getResponseBody($response));
     }
 
+    public function testBatchIsRefusedByTheEnabledEndpoint(): void
+    {
+        $this->setMcpEnabled(true);
+        Access::getInstance()->setSuperUserAccess(true);
+
+        $_GET['module'] = 'API';
+        $_GET['method'] = 'McpServer.mcp';
+        $_GET['format'] = 'mcp';
+
+        $list = \json_decode(McpTestHelper::makeListToolsRequest('batch-list-1'), true, 512, \JSON_THROW_ON_ERROR);
+        $ping = \json_decode(McpTestHelper::makePingRequest('batch-ping-1'), true, 512, \JSON_THROW_ON_ERROR);
+        $batchPayload = \json_encode([$list, $ping], \JSON_THROW_ON_ERROR);
+
+        $response = $this->createApiWithRequest($this->createRequest($batchPayload))->mcp();
+        $error = McpTestHelper::decodeError($response);
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame(JsonRpcError::INVALID_REQUEST, $error->code);
+        self::assertSame('JSON-RPC batching is not supported; send one message per request.', $error->message);
+    }
+
     public function testPrivilegeCapAllowsViewUserWhenMaximumIsView(): void
     {
         $this->setMcpEnabled(true);
@@ -558,7 +579,10 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
         self::assertSame([], $captured);
     }
 
-    public function testDeleteForUnknownSessionDoesNotPublishSessionEndEvent(): void
+    /**
+     * `mcp/sdk` 0.10 answers the DELETE of a session it does not know with 404.
+     */
+    public function testDeleteForUnknownSessionIsNotFoundAndDoesNotPublishSessionEndEvent(): void
     {
         $this->setMcpEnabled(true);
         Access::getInstance()->setSuperUserAccess(true);
@@ -577,7 +601,43 @@ class McpApiEndpointBoundaryTest extends IntegrationTestCase
         );
         $response = $api->mcp();
 
-        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(404, $response->getStatusCode());
+        self::assertSame([], $captured);
+    }
+
+    /**
+     * A session ended by a DELETE is unknown afterwards, so a second DELETE is 404 as well.
+     */
+    public function testDeleteForAlreadyEndedSessionIsNotFoundAndDoesNotPublishSessionEndEvent(): void
+    {
+        $this->setMcpEnabled(true);
+        Access::getInstance()->setSuperUserAccess(true);
+
+        $_GET['module'] = 'API';
+        $_GET['method'] = 'McpServer.mcp';
+        $_GET['format'] = 'mcp';
+
+        $initializeResponse = $this->createApiWithRequest(
+            $this->createRequest(McpTestHelper::makeInitializeRequest('delete-twice-init')),
+        )->mcp();
+        McpTestHelper::decodeResponse($initializeResponse);
+        $sessionId = $initializeResponse->getHeaderLine('Mcp-Session-Id');
+
+        $firstDelete = $this->createApiWithRequest(
+            $this->createRequest('', 'DELETE', ['Mcp-Session-Id' => $sessionId]),
+        )->mcp();
+        self::assertSame(200, $firstDelete->getStatusCode());
+
+        $captured = [];
+        Piwik::addAction('McpServer.serverEvent', static function (McpServerEvent $event) use (&$captured): void {
+            $captured[] = $event;
+        });
+
+        $secondDelete = $this->createApiWithRequest(
+            $this->createRequest('', 'DELETE', ['Mcp-Session-Id' => $sessionId]),
+        )->mcp();
+
+        self::assertSame(404, $secondDelete->getStatusCode());
         self::assertSame([], $captured);
     }
 

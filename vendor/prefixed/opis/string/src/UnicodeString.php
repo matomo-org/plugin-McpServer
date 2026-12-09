@@ -32,6 +32,18 @@ class UnicodeString implements Countable, ArrayAccess, JsonSerializable
     const FOLD_CASE = 3;
     const ASCII_CONV = 4;
     /**
+     * Ignores the invalid code point
+     */
+    const INVALID_IGNORE = 0;
+    /**
+     * Replaces the invalid code point with U+FFFD
+     */
+    const INVALID_SUBSTITUTE = 1;
+    /**
+     * Throws InvalidCodePointException on invalid code point
+     */
+    const INVALID_THROW = 2;
+    /**
      * @var int[]
      */
     private array $codes;
@@ -712,6 +724,8 @@ class UnicodeString implements Countable, ArrayAccess, JsonSerializable
     }
     /**
      * @inheritDoc
+     *
+     * @return void
      */
     #[\ReturnTypeWillChange]
     public function offsetSet($offset, $value)
@@ -741,6 +755,8 @@ class UnicodeString implements Countable, ArrayAccess, JsonSerializable
     }
     /**
      * @inheritDoc
+     *
+     * @return void
      */
     #[\ReturnTypeWillChange]
     public function offsetUnset($offset)
@@ -1143,12 +1159,13 @@ class UnicodeString implements Countable, ArrayAccess, JsonSerializable
     }
     /**
      * Converts all code points to chars and returns the string
-     * Invalid code points are ignored
      * @param array $codes
      * @param int $mode
+     * @param int $invalid By default, invalid code points are ignored, see self::INVALID_*
      * @return string
+     * @throws InvalidCodePointException
      */
-    public static function getStringFromCodePoints(array $codes, int $mode = self::KEEP_CASE) : string
+    public static function getStringFromCodePoints(array $codes, int $mode = self::KEEP_CASE, int $invalid = self::INVALID_IGNORE) : string
     {
         $str = '';
         $mode = self::getMapByMode($mode);
@@ -1165,6 +1182,13 @@ class UnicodeString implements Countable, ArrayAccess, JsonSerializable
                 continue;
             }
             if ($code >= 0xd800 && $code <= 0xdfff) {
+                if ($invalid === self::INVALID_THROW) {
+                    throw new InvalidCodePointException($code);
+                } else {
+                    if ($invalid === self::INVALID_SUBSTITUTE) {
+                        $str .= "�";
+                    }
+                }
                 continue;
             }
             if ($code <= 0xffff) {
@@ -1173,6 +1197,12 @@ class UnicodeString implements Countable, ArrayAccess, JsonSerializable
             }
             if ($code <= 0x10ffff) {
                 $str .= chr(($code >> 18) + 0xf0) . chr(($code >> 12 & 0x3f) + 0x80) . chr(($code >> 6 & 0x3f) + 0x80) . chr(($code & 0x3f) + 0x80);
+                continue;
+            }
+            if ($invalid === self::INVALID_THROW) {
+                throw new InvalidCodePointException($code);
+            } elseif ($invalid === self::INVALID_SUBSTITUTE) {
+                $str .= "�";
             }
         }
         return $str;

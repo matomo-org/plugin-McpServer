@@ -10,9 +10,9 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Content;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\RuntimeException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Annotations;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\RuntimeException;
 /**
  * Represents audio content in MCP.
  *
@@ -65,7 +65,7 @@ class AudioContent extends Content
             throw new RuntimeException(\sprintf('Could not read audio file: "%s".', $path));
         }
         $data = base64_encode($content);
-        $detectedMime = $mimeType ?? mime_content_type($path) ?: 'application/octet-stream';
+        $detectedMime = $mimeType ?? MimeType::guess($path) ?? 'application/octet-stream';
         return new self($data, $detectedMime, $annotations);
     }
     /**

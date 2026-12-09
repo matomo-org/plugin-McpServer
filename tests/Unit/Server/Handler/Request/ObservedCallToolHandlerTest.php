@@ -11,10 +11,6 @@ declare(strict_types=1);
 
 namespace Piwik\Plugins\McpServer\tests\Unit\Server\Handler\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry;
-use Matomo\Dependencies\McpServer\Mcp\Capability\Registry\ReferenceHandler;
-use Matomo\Dependencies\McpServer\Mcp\Exception\MissingRequiredClientCapabilityException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\ToolCallException as SdkToolCallException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ClientCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
@@ -24,14 +20,19 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\MessageInterface;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\CallToolRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Request\ListRootsRequest;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\CallToolResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InputRequiredResult;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry;
+use Matomo\Dependencies\McpServer\Mcp\Server\Capability\Registry\ReferenceHandler;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\MissingRequiredClientCapabilityException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionRequiredException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\ToolCallException as SdkToolCallException;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\CallToolHandler;
 use Matomo\Dependencies\McpServer\Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\InMemorySessionStore;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\Session;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 use PHPUnit\Framework\TestCase;
 use Piwik\Log\LoggerInterface;
@@ -313,6 +314,36 @@ class ObservedCallToolHandlerTest extends TestCase
                 self::callback(static fn (mixed $context): bool => is_array($context)
                     && ($context['error_message'] ?? null) === $exception->getMessage()
                     && ($context['session_id'] ?? null) === '8c0d4e2a-91b7-4f3c-a6d5-2e7f9b1c4d60'),
+            );
+
+        $handler = $this->createObservedHandler($registry, $logger, false);
+
+        $this->expectExceptionObject($exception);
+        $handler->handle($request, $session);
+    }
+
+    public function testMissingSessionIsLoggedAsAFailureAndRethrown(): void
+    {
+        $registry = new Registry();
+        $logger = $this->createMock(LoggerInterface::class);
+        $session = $this->createSession('5e2b7c41-0d3a-4f86-9b1e-7a4c2d8f6e03');
+        $request = (new CallToolRequest('demo_tool', []))->withId('r-session');
+        $exception = new SessionRequiredException('Requests to the client need a session.');
+
+        $registry->registerTool(
+            $this->createTool('demo_tool', ['type' => 'object', 'properties' => [], 'required' => []]),
+            static function () use ($exception): void {
+                throw $exception;
+            },
+        );
+
+        $logger->expects(self::once())
+            ->method('debug')
+            ->with(
+                'MCP Tool Call failed: {error_message} [{formatted_arguments}] [session={session_id}]',
+                self::callback(static fn (mixed $context): bool => is_array($context)
+                    && ($context['error_message'] ?? null) === 'Requests to the client need a session.'
+                    && ($context['session_id'] ?? null) === '5e2b7c41-0d3a-4f86-9b1e-7a4c2d8f6e03'),
             );
 
         $handler = $this->createObservedHandler($registry, $logger, false);

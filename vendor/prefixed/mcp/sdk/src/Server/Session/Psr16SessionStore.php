@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Session;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionStoreException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionStoreException;
 use Psr\SimpleCache\CacheInterface;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 /**
@@ -34,7 +34,10 @@ class Psr16SessionStore implements SessionStoreInterface
             throw new SessionStoreException(\sprintf('Session store is unavailable: %s', $e->getMessage()), previous: $e);
         }
     }
-    public function read(Uuid $id) : string|false
+    /**
+     * @return string|false
+     */
+    public function read(Uuid $id) : string|bool
     {
         try {
             return $this->cache->get($this->getKey($id), \false);

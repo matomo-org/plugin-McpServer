@@ -10,10 +10,10 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Request;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
-use Matomo\Dependencies\McpServer\Mcp\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Elicitation\ElicitationSchema;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ElicitationMode;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\LogicException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Request;
 /**
  * A request from the server to elicit additional information from the user.

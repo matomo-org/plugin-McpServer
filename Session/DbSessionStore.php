@@ -76,7 +76,32 @@ class DbSessionStore implements SessionStoreInterface
             return false;
         }
 
-        return (string) $row['data'];
+        return self::withOpeningPrincipal((string) $row['data']);
+    }
+
+    /**
+     * `mcp/sdk` 0.10 records who opened a session under `_mcp.principal` and answers a session
+     * without that entry with 404. This plugin passes the SDK no principal, so every session it
+     * opens records `null`; a session stored by an older SDK, before the upgrade or by an older
+     * worker during a rollout, gets the same `null` here instead of being dropped. Who may use a
+     * session is decided by the login filter of every query in this store, not by that entry.
+     */
+    private static function withOpeningPrincipal(string $data): string
+    {
+        $decoded = json_decode($data, true);
+        if (!is_array($decoded) || array_is_list($decoded)) {
+            return $data;
+        }
+
+        $sdkState = $decoded['_mcp'] ?? [];
+        if (!is_array($sdkState) || array_key_exists('principal', $sdkState)) {
+            return $data;
+        }
+
+        $sdkState['principal'] = null;
+        $decoded['_mcp'] = $sdkState;
+
+        return json_encode($decoded, JSON_THROW_ON_ERROR);
     }
 
     public function write(Uuid $id, string $data): bool

@@ -18,6 +18,7 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\Request\InitializeRequest;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Result\InitializeResult;
 use Matomo\Dependencies\McpServer\Mcp\Schema\ServerCapabilities;
 use Matomo\Dependencies\McpServer\Mcp\Server\Configuration;
+use Matomo\Dependencies\McpServer\Mcp\Server\Session\EphemeralSessionInterface;
 use Matomo\Dependencies\McpServer\Mcp\Server\Session\SessionInterface;
 /**
  * @implements RequestHandlerInterface<InitializeResult>
@@ -46,6 +47,10 @@ final class InitializeHandler implements RequestHandlerInterface
         // List changes reach clients only through `subscriptions/listen`, which
         // the handshake era does not have.
         $capabilities = ($this->configuration->capabilities ?? new ServerCapabilities())->withoutListChanged();
+        // Resource updates reach the client outside a request, and the log level is kept between requests.
+        if ($session instanceof EphemeralSessionInterface) {
+            $capabilities = $capabilities->withoutSessionFeatures();
+        }
         return new Response($request->getId(), new InitializeResult($capabilities, $this->configuration->serverInfo ?? new Implementation(), $this->configuration?->instructions, null, $negotiated));
     }
     /**

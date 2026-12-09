@@ -10,13 +10,13 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Subscription;
 
-use Matomo\Dependencies\McpServer\Mcp\Event\PromptListChangedEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\ResourceListChangedEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\ResourceTemplateListChangedEvent;
-use Matomo\Dependencies\McpServer\Mcp\Event\ToolListChangedEvent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\PromptListChangedNotification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\ResourceListChangedNotification;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Notification\ToolListChangedNotification;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\PromptListChangedEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ResourceListChangedEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ResourceTemplateListChangedEvent;
+use Matomo\Dependencies\McpServer\Mcp\Server\Event\ToolListChangedEvent;
 /**
  * Turns the registry's own change events into the notifications a
  * `subscriptions/listen` stream carries.

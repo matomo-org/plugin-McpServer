@@ -10,12 +10,12 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Schema\Result;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\AudioContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\ImageContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\TextContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Content\ToolUseContent;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\Role;
+use Matomo\Dependencies\McpServer\Mcp\Schema\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\ResultInterface;
 /**
  * The client's response to a sampling/create_message request from the server. The client should inform the user before

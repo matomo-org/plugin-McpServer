@@ -26,9 +26,9 @@ use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
  * */
 trait ManagesTransportCallbacks
 {
-    /** @var callable(TransportInterface<mixed>, string, ?Uuid, ?AccessToken): void */
+    /** @var callable(TransportInterface<mixed>, string, ?Uuid, ?AccessToken, ?string): void */
     protected $messageListener;
-    /** @var callable(Uuid): void */
+    /** @var callable(Uuid, ?string): bool */
     protected $sessionEndListener;
     /** @var callable(Uuid): array<int, array{message: string, context: array<string, mixed>}> */
     protected $outgoingMessagesProvider;

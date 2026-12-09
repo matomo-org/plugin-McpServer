@@ -9,8 +9,9 @@ use function sprintf;
 class ArrayShapeUnsealedTypeNode implements Node
 {
     use NodeAttributes;
-    public TypeNode $valueType;
+    // declared in the order of the source, the format-preserving printer reprints the subnodes in this order
     public ?TypeNode $keyType = null;
+    public TypeNode $valueType;
     public function __construct(TypeNode $valueType, ?TypeNode $keyType)
     {
         $this->valueType = $valueType;

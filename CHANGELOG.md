@@ -1,5 +1,22 @@
 ## Changelog
 
+### 6.2.0
+
+- Updated `mcp/sdk` to 0.10.
+- The bundled `mcp/sdk` 0.10 and the dependencies updated with it (`symfony/uid` 7.4, `webmozart/assert` 2.5) declare PHP 8.2 or later. The plugin still supports PHP 8.1, and its test suite passes on PHP 8.1.
+- `subscriptions/listen` requests are acknowledged and closed at once instead of after one keep-alive.
+- `McpServer.serverEvent` now reports `server/discover` with the base `McpServerEvent`.
+- Changed error responses: a tool argument that cannot be converted to the tool's parameter type, or a required one that is missing, returns `-32602` instead of `-32603`; params that do not fit the method, such as a `tools/call` without `name`, return `-32602` instead of `-32600`.
+- Changed `structuredContent` on `2026-07-28`: for a tool that declares an output schema, a scalar result is sent as `structuredContent` with its JSON as the text content, and so is a `null` result (as `"structuredContent": null` and the text `null`) when that schema admits null; under a schema that does not, a `null` result has no `structuredContent`.
+- Changed the text content of a tool result that is an array or object to compact JSON instead of pretty-printed JSON.
+- JSON-RPC batch requests are no longer supported: a batch is refused with HTTP 400 and `-32600` on every protocol revision. `2025-03-26`, which requires servers to accept batches, is still negotiated; clients on it must send one message per request.
+- A request body that is not valid JSON, and an `initialize` request sent with an `Mcp-Session-Id`, are answered with HTTP 400 instead of 200. The JSON-RPC error in the body is unchanged.
+- On session-based revisions, an unexpected server error that escapes request processing, such as a database failure while the session is looked up, is answered with HTTP 500 instead of 200. The `-32603` error in the body is unchanged.
+- A `tools/call` whose `arguments` is a JSON array, empty or not, or `null` is refused with `-32602` (HTTP 400 on `2026-07-28`, HTTP 200 within a session on session-based revisions). Send an object, or omit `arguments`.
+- A `DELETE` for an unknown or already ended session returns HTTP 404 instead of 200.
+- Tool arguments keep their JSON types: `{}` sent for an argument whose schema type is `array`, such as `goalMetricsProcessGoals` of `matomo_report_processed`, is refused with `-32602` instead of being read as an empty list. A value the tool's PHP parameter type cannot take exactly is refused with `-32602` instead of being converted: a list or object for a `string` parameter (was the text `Array`), an integer beyond the platform range (was clamped or wrapped), a fraction for an integer-backed enum (was truncated). An explicit `null` for a nullable parameter with a default reaches the tool as `null` instead of the default.
+- Plugin-facing change for tools contributed through `McpServer.addTools`: a nested JSON object in the arguments now reaches `execute()` as `\stdClass` when the parameter has no type or is typed `mixed`, `object` or `\stdClass`. A parameter whose type accepts `array` or `iterable` and neither `object` nor `\stdClass` (such as `array`, `?array`, `iterable` or `array|string`) still receives arrays at every level. To keep receiving arrays, type the parameter `array` (`?array` if it may be `null`), or a union with the other types it takes, such as `array|string`. An `object` property in the tool's input schema now accepts `{}` and still refuses `[]`. `API::callInternalTool()` passes its arguments to the tool as given, so nested PHP arrays from in-process callers stay arrays.
+
 ### 6.1.0
 
 - Updated `mcp/sdk` to 0.9.

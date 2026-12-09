@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Client\Transport;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
+use Matomo\Dependencies\McpServer\Mcp\Client\Exception\InvalidArgumentException;
 /**
  * How HttpTransport resumes an SSE stream that closed before its response arrived.
  *

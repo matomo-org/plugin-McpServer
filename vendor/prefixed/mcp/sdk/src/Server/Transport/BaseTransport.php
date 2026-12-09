@@ -13,6 +13,8 @@ namespace Matomo\Dependencies\McpServer\Mcp\Server\Transport;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Error;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Response;
 use Matomo\Dependencies\McpServer\Mcp\Server\Authorization\AccessToken;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionStoreException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Fiber\HandlerFibers;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
@@ -117,19 +119,54 @@ abstract class BaseTransport implements TransportInterface
             if (!$fiber->isSuspended()) {
                 return;
             }
-            $yielded = $fiber->resume(Error::forInternalError(self::YIELD_FAILED_MESSAGE));
+            $yielded = HandlerFibers::resume($fiber, Error::forInternalError(self::YIELD_FAILED_MESSAGE));
         }
     }
-    protected function handleMessage(string $payload, ?Uuid $sessionId, ?AccessToken $accessToken = null) : void
+    /**
+     * Resumes the session's fiber and handles what it yields next.
+     *
+     * Returns the error answering its request when it cannot be driven further, an event loop
+     * still holding it for instance: the fiber is left to its runtime, and the transport drops it.
+     *
+     * @param McpFiber    $fiber
+     * @param FiberResume $value
+     */
+    protected function resumeHandlerFiber(\Fiber $fiber, ?Uuid $sessionId, Response|Error|null $value = null) : ?Error
+    {
+        try {
+            $this->handleFiberYield(HandlerFibers::resume($fiber, $value), $sessionId, $fiber);
+            return null;
+        } catch (\Throwable $e) {
+            return HandlerFibers::errorFor($fiber, $e) ?? throw $e;
+        }
+    }
+    protected function handleMessage(string $payload, ?Uuid $sessionId, ?AccessToken $accessToken = null, ?string $principal = null) : void
     {
         if (\is_callable($this->messageListener)) {
-            ($this->messageListener)($this, $payload, $sessionId, $accessToken);
+            ($this->messageListener)($this, $payload, $sessionId, $accessToken, $principal);
         }
     }
-    protected function handleSessionEnd(?Uuid $sessionId) : void
+    /**
+     * Ends the session of a transport shutting down, which has no client to report a store failure to.
+     */
+    protected function endSessionOnShutdown(?Uuid $sessionId) : void
+    {
+        try {
+            $this->handleSessionEnd($sessionId);
+        } catch (SessionStoreException $e) {
+            $this->logger->error('Session store is unavailable, the session was not ended.', ['exception' => $e]);
+        }
+    }
+    /**
+     * @return bool false when the listener reported that the session does not exist
+     *
+     * @throws SessionStoreException when the listener cannot tell who opened the session
+     */
+    protected function handleSessionEnd(?Uuid $sessionId, ?string $principal = null) : bool
     {
         if ($sessionId && \is_callable($this->sessionEndListener)) {
-            ($this->sessionEndListener)($sessionId);
+            return \false !== ($this->sessionEndListener)($sessionId, $principal);
         }
+        return \true;
     }
 }

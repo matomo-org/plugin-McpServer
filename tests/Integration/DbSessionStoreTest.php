@@ -53,6 +53,54 @@ class DbSessionStoreTest extends IntegrationTestCase
         $this->assertSame(Piwik::getCurrentUserLogin(), $this->fetchLogin($id));
     }
 
+    /**
+     * @dataProvider provideSessionsStoredWithoutOpeningPrincipal
+     */
+    public function testReadRecordsNoOpeningPrincipalForASessionStoredWithoutOne(string $stored, string $expected): void
+    {
+        $store = new DbSessionStore(3600);
+        $id = Uuid::v4();
+        $store->write($id, $stored);
+
+        $this->assertSame($expected, $store->read($id));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideSessionsStoredWithoutOpeningPrincipal(): iterable
+    {
+        yield 'no SDK state' => ['{"client":"a"}', '{"client":"a","_mcp":{"principal":null}}'];
+        yield 'SDK state without principal' => [
+            '{"_mcp":{"logging_level":"info"}}',
+            '{"_mcp":{"logging_level":"info","principal":null}}',
+        ];
+    }
+
+    /**
+     * @dataProvider provideSessionsReadAsStored
+     */
+    public function testReadReturnsOtherPayloadsAsStored(string $stored): void
+    {
+        $store = new DbSessionStore(3600);
+        $id = Uuid::v4();
+        $store->write($id, $stored);
+
+        $this->assertSame($stored, $store->read($id));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideSessionsReadAsStored(): iterable
+    {
+        yield 'principal recorded' => ['{"_mcp":{"principal":"0f"},"empty":{}}'];
+        yield 'no principal recorded' => ['{"_mcp":{"principal":null},"empty":{}}'];
+        yield 'SDK state not an object' => ['{"_mcp":"x"}'];
+        yield 'JSON list' => ['["a"]'];
+        yield 'not JSON' => ['payload'];
+    }
+
     public function testReadMissingReturnsFalse(): void
     {
         $store = new DbSessionStore(3600);

@@ -13,10 +13,11 @@ namespace Matomo\Dependencies\McpServer\Symfony\Component\Uid\Factory;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\UuidV4;
 class RandomBasedUuidFactory
 {
-    private string $class;
-    public function __construct(string $class)
+    /**
+     * @param class-string $class
+     */
+    public function __construct(private string $class)
     {
-        $this->class = $class;
     }
     public function create() : UuidV4
     {

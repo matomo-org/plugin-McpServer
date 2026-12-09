@@ -10,7 +10,7 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Session;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\SessionStoreException;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\SessionStoreException;
 use Matomo\Dependencies\McpServer\Symfony\Component\Uid\Uuid;
 /**
  * @author Kyrian Obikwelu <koshnawaza@gmail.com>
@@ -34,8 +34,9 @@ interface SessionStoreInterface
      * If nothing was read, it must return false.
      *
      * @param Uuid $id the session id to read data for
+     * @return string|false
      */
-    public function read(Uuid $id) : string|false;
+    public function read(Uuid $id) : string|bool;
     /**
      * Write session data.
      *

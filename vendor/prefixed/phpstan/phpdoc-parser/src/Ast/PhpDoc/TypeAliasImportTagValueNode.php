@@ -5,14 +5,20 @@ namespace Matomo\Dependencies\McpServer\PHPStan\PhpDocParser\Ast\PhpDoc;
 
 use Matomo\Dependencies\McpServer\PHPStan\PhpDocParser\Ast\NodeAttributes;
 use Matomo\Dependencies\McpServer\PHPStan\PhpDocParser\Ast\Type\IdentifierTypeNode;
+use Matomo\Dependencies\McpServer\PHPStan\PhpDocParser\Ast\Type\NameNode;
+use Matomo\Dependencies\McpServer\PHPStan\PhpDocParser\Ast\Type\TypeNode;
 use function trim;
 class TypeAliasImportTagValueNode implements PhpDocTagValueNode
 {
     use NodeAttributes;
     public string $importedAlias;
-    public IdentifierTypeNode $importedFrom;
+    /** @var IdentifierTypeNode|NameNode */
+    public TypeNode $importedFrom;
     public ?string $importedAs = null;
-    public function __construct(string $importedAlias, IdentifierTypeNode $importedFrom, ?string $importedAs)
+    /**
+     * @param IdentifierTypeNode|NameNode $importedFrom
+     */
+    public function __construct(string $importedAlias, TypeNode $importedFrom, ?string $importedAs)
     {
         $this->importedAlias = $importedAlias;
         $this->importedFrom = $importedFrom;

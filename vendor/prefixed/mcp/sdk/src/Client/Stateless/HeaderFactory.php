@@ -11,8 +11,8 @@
 namespace Matomo\Dependencies\McpServer\Mcp\Client\Stateless;
 
 use Matomo\Dependencies\McpServer\Mcp\Schema\Enum\ProtocolVersion;
+use Matomo\Dependencies\McpServer\Mcp\Schema\RequestMeta;
 use Matomo\Dependencies\McpServer\Mcp\Schema\Wire\McpHeader;
-use Matomo\Dependencies\McpServer\Mcp\Server\Stateless\RequestMeta;
 /**
  * The HTTP headers a modern-era client puts on every POST (SEP-2243, SEP-2575).
  *

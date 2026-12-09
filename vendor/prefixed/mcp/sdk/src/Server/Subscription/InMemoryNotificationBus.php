@@ -10,8 +10,8 @@
  */
 namespace Matomo\Dependencies\McpServer\Mcp\Server\Subscription;
 
-use Matomo\Dependencies\McpServer\Mcp\Exception\InvalidArgumentException;
 use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Notification;
+use Matomo\Dependencies\McpServer\Mcp\Server\Exception\InvalidArgumentException;
 /**
  * A notification bus held in one process's memory.
  *
@@ -19,7 +19,8 @@ use Matomo\Dependencies\McpServer\Mcp\Schema\JsonRpc\Notification;
  * one process (Swoole, FrankenPHP worker mode, ReactPHP). Under PHP-FPM it is
  * not: the worker that publishes and the worker holding the stream open are
  * different processes, and a notification published in one is invisible to the
- * other. {@see Psr16NotificationBus} is the answer there.
+ * other. {@see Psr6NotificationBus} or {@see Psr16NotificationBus} is the
+ * answer there.
  *
  * @author Christopher Hertel <mail@christopher-hertel.de>
  */
@@ -53,10 +54,8 @@ final class InMemoryNotificationBus implements NotificationBusInterface
     public function since(int $cursor) : array
     {
         $found = [];
-        foreach ($this->entries as $sequence => $notification) {
-            if ($sequence >= $cursor) {
-                $found[] = $notification;
-            }
+        for ($sequence = max($cursor, $this->next - \count($this->entries)); $sequence < $this->next; ++$sequence) {
+            $found[] = $this->entries[$sequence];
         }
         return [$found, $this->next];
     }

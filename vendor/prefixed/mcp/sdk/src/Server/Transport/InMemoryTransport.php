@@ -46,7 +46,7 @@ class InMemoryTransport extends BaseTransport
             $this->handleMessage($message, $this->sessionId);
         }
         $this->logger->info('InMemoryTransport finished processing.');
-        $this->handleSessionEnd($this->sessionId);
+        $this->endSessionOnShutdown($this->sessionId);
         $this->sessionId = null;
         return null;
     }
@@ -56,7 +56,7 @@ class InMemoryTransport extends BaseTransport
     }
     public function close() : void
     {
-        $this->handleSessionEnd($this->sessionId);
+        $this->endSessionOnShutdown($this->sessionId);
         $this->sessionId = null;
     }
 }
