@@ -56,7 +56,7 @@
         "MaximumMcpAccessLevelUnlimited": "Sin límite de privilegios",
         "MaximumMcpAccessLevelView": "Acceso de visualización",
         "MaximumMcpAccessLevelWrite": "Acceso de escritura",
-        "PlatformMenu": "MCP Server",
+        "PlatformMenu": "Servidor MCP",
         "RawApiAccessCreateTitle": "Métodos de creación",
         "RawApiAccessDeleteTitle": "Métodos de eliminación",
         "RawApiAccessHelpAlwaysRestrictedBody": "Por motivos de seguridad, algunas API nunca se exponen, como %1$sAPI.getMetadata%2$s y %1$sAPI.getProcessedReport%2$s, independientemente del modo seleccionado.",
